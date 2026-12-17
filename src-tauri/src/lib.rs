@@ -18,7 +18,7 @@ use tauri::{Emitter, Manager, State};
 
 use crate::emotion::HormoneState;
 use crate::llm::{LlmConfig, generate_reply};
-use crate::memory::{ChatMessage, MemoryStore};
+use crate::memory::{ChatMessage, MemoryStore, MilestoneEvent};
 use crate::sidecar::{EmbeddedLlmManager, EngineStatus};
 
 pub struct AppState {
@@ -38,6 +38,7 @@ pub struct BootstrapPayload {
     pub llm_cfg: LlmConfig,
     pub restored_from_archive: bool,
     pub total_messages: u64,
+    pub unlocked_milestones: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -48,6 +49,8 @@ pub struct SendReplyPayload {
     pub from_llm: bool,
     pub hormones: HormoneState,
     pub total_messages: u64,
+    pub unlocked_milestones: Vec<u64>,
+    pub milestone_triggered: Option<MilestoneEvent>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +83,7 @@ fn bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapPayload, Strin
     let _ = db.save_hormones(&hormones);
     let messages = db.recent_messages(60).unwrap_or_default();
     let total_messages = db.count_total_messages();
+    let unlocked_milestones = db.load_unlocked_milestones();
     let llm_cfg = state.llm_cfg.lock().unwrap().clone();
     let restored_from_archive = hormones.restored_from_archive;
 
@@ -91,6 +95,7 @@ fn bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapPayload, Strin
         llm_cfg,
         restored_from_archive,
         total_messages,
+        unlocked_milestones,
     })
 }
 
@@ -167,14 +172,17 @@ async fn send_message(state: State<'_, AppState>, text: String) -> Result<SendRe
         let _ = state.engine.force_cpu_fallback();
     }
 
-    let (updated_hormones, total_messages) = {
+    let (updated_hormones, total_messages, unlocked_milestones, milestone_triggered) = {
         let mut h = state.hormones.lock().unwrap();
         h.mood = gen.mood;
         let db = state.db.lock().unwrap();
         let _ = db.append_message_with_os("assistant", &gen.reply, gen.mood.tag(), &gen.inner_os);
+        let milestone_triggered = db.check_and_unlock_milestone();
+        let unlocked_milestones = db.load_unlocked_milestones();
+        let total_messages = db.count_total_messages();
         let _ = db.save_hormones(&h);
         db.sync_archive_backup(&h);
-        (h.clone(), db.count_total_messages())
+        (h.clone(), total_messages, unlocked_milestones, milestone_triggered)
     };
 
     Ok(SendReplyPayload {
@@ -184,6 +192,8 @@ async fn send_message(state: State<'_, AppState>, text: String) -> Result<SendRe
         from_llm: gen.from_llm,
         hormones: updated_hormones,
         total_messages,
+        unlocked_milestones,
+        milestone_triggered,
     })
 }
 

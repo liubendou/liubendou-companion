@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Minimize2, Maximize2, Moon, Send, Settings, Sparkles, X } from "lucide-react";
+import { motion } from "motion/react";
+import { Activity, Heart, Maximize2, MessageCircleHeart, Minimize2, Moon, Send, Settings, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { ChatBubble, type ChatItem } from "./components/ChatBubble";
+import {
+  MILESTONE_CATALOG,
+  MilestoneCinemaModal,
+  type MilestoneEvent,
+} from "./components/MilestoneCinemaModal";
 import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
 import { ACCESSORY_LIST, type AccessoryId } from "./pet/accessories";
 import type { HormoneSnapshot, MoodKey, PetHitArea } from "./pet/types";
@@ -67,14 +73,15 @@ const HORMONE_META: { key: keyof HormoneSnapshot; label: string; color: string }
 ];
 
 function toMoodKey(raw?: string): MoodKey {
-  if (raw === "tsundere" || raw === "yandere" || raw === "shy" || raw === "pout" || raw === "happy" || raw === "sleepy") {
-    return raw;
+  const norm = raw?.trim().replace(/^\[|\]$/g, "");
+  if (norm === "tsundere" || norm === "yandere" || norm === "shy" || norm === "pout" || norm === "happy" || norm === "sleepy") {
+    return norm;
   }
   return "tsundere";
 }
 
 export const App: React.FC = () => {
-  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [appVersion, setAppVersion] = useState("0.2.0");
   const [hormones, setHormones] = useState<HormoneSnapshot>(DEFAULT_HORMONES);
   const [messages, setMessages] = useState<ChatItem[]>([
     {
@@ -102,7 +109,11 @@ export const App: React.FC = () => {
   const [miniMode, setMiniMode] = useState(false);
   const [showHormones, setShowHormones] = useState(false);
   const [showWardrobe, setShowWardrobe] = useState(false);
+  const [showMilestones, setShowMilestones] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [totalMessages, setTotalMessages] = useState(1);
+  const [unlockedMilestones, setUnlockedMilestones] = useState<number[]>([]);
+  const [cinemaEvent, setCinemaEvent] = useState<MilestoneEvent | null>(null);
   const [accessory, setAccessory] = useState<AccessoryId>("none");
   const [touchBubble, setTouchBubble] = useState<string | undefined>(undefined);
 
@@ -116,6 +127,11 @@ export const App: React.FC = () => {
     const raw = 68 + hormones.cortisol * 0.45 + hormones.adrenaline * 0.25 + (hormones.mood === "yandere" ? 22 : 0);
     return Math.round(Math.min(168, Math.max(60, raw)));
   }, [hormones]);
+  const nextMilestone = useMemo(() => {
+    const target = MILESTONE_CATALOG.find((m) => totalMessages < m.count)?.count ?? 100_000;
+    const pct = Math.min(100, (totalMessages / target) * 100);
+    return { target, pct };
+  }, [totalMessages]);
 
   const showTempBubble = (text: string) => {
     setTouchBubble(text);
@@ -188,11 +204,15 @@ export const App: React.FC = () => {
           messages: RawMessage[];
           engine: EngineStatus;
           llm_cfg: LlmConfig;
+          total_messages: number;
+          unlocked_milestones: number[];
         }>("bootstrap_state");
-        setAppVersion(data.app_version || "0.1.0");
+        setAppVersion(data.app_version || "0.2.0");
         setHormones({ ...data.hormones, mood: toMoodKey(data.hormones.mood) });
         setEngine(data.engine);
         setLlmCfg(data.llm_cfg);
+        setTotalMessages(data.total_messages ?? 0);
+        setUnlockedMilestones(data.unlocked_milestones ?? []);
         if (data.messages.length > 0) {
           setMessages(
             data.messages.map((m, idx) => ({
@@ -247,6 +267,7 @@ export const App: React.FC = () => {
             animateReveal: true,
           },
         ]);
+        setTotalMessages((n) => n + 2);
         setSending(false);
       }, 450);
       return;
@@ -258,20 +279,40 @@ export const App: React.FC = () => {
         inner_os: string;
         mood: string;
         hormones: HormoneSnapshot;
+        total_messages: number;
+        unlocked_milestones: number[];
+        milestone_triggered: MilestoneEvent | null;
       }>("send_message", { text: trimmed });
       const nextMood = toMoodKey(res.mood);
       setHormones({ ...res.hormones, mood: nextMood });
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          content: res.reply,
-          mood: nextMood,
-          innerOs: res.inner_os || undefined,
-          animateReveal: true,
-        },
-      ]);
+      setTotalMessages(res.total_messages ?? 0);
+      setUnlockedMilestones(res.unlocked_milestones ?? []);
+      setMessages((prev) => {
+        const next: ChatItem[] = [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            content: res.reply,
+            mood: nextMood,
+            innerOs: res.inner_os || undefined,
+            animateReveal: true,
+          },
+        ];
+        if (res.milestone_triggered) {
+          next.push({
+            id: `m-${res.milestone_triggered.count}-${Date.now()}`,
+            role: "assistant",
+            content: res.milestone_triggered.quote,
+            mood: toMoodKey(res.milestone_triggered.mood),
+            innerOs: "这一句，我想对你说很久很久了。",
+          });
+        }
+        return next;
+      });
+      if (res.milestone_triggered) {
+        setCinemaEvent(res.milestone_triggered);
+      }
     } catch (err) {
       toast.error(`发送失败：${String(err)}`);
     } finally {
@@ -384,6 +425,75 @@ export const App: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {/* Milestone Progress Strip */}
+      {!miniMode && (
+        <button
+          type="button"
+          onClick={() => setShowMilestones((v) => !v)}
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.015] px-3.5 py-1.5 text-[10px] text-zinc-400 transition hover:bg-white/[0.04] hover:text-rose-200 cursor-pointer"
+          title="查看 / 重温对话里程碑印记"
+        >
+          <span className="flex items-center gap-1.5">
+            <MessageCircleHeart className="h-3 w-3 text-rose-400" />
+            <span>
+              已聊 <strong className="font-semibold tabular-nums text-rose-100">{totalMessages.toLocaleString("zh-CN")}</strong> 句
+            </span>
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-1 w-16 overflow-hidden rounded-full bg-white/[0.08]">
+              <motion.span
+                className="block h-full rounded-full bg-gradient-to-r from-rose-500 via-pink-400 to-amber-200"
+                animate={{ width: `${Math.max(2, nextMilestone.pct)}%` }}
+                transition={{ type: "spring", stiffness: 120, damping: 20 }}
+              />
+            </span>
+            <span className="tabular-nums text-zinc-500">
+              印记 {nextMilestone.target.toLocaleString("zh-CN")}
+            </span>
+          </span>
+        </button>
+      )}
+
+      {/* Optional Milestone Gallery */}
+      {!miniMode && showMilestones && (
+        <div className="mx-3 mt-2 space-y-1.5 rounded-2xl border border-amber-200/20 bg-white/[0.03] p-2.5">
+          {MILESTONE_CATALOG.map((m) => {
+            const isUnlocked = unlockedMilestones.includes(m.count) || totalMessages >= m.count;
+            const remain = Math.max(0, m.count - totalMessages);
+            return (
+              <button
+                key={m.count}
+                type="button"
+                disabled={!isUnlocked}
+                onClick={() => isUnlocked && setCinemaEvent(m)}
+                className={`flex w-full items-center justify-between rounded-xl border px-2.5 py-2 text-left transition ${
+                  isUnlocked
+                    ? "border-amber-200/30 bg-amber-200/[0.08] hover:bg-amber-200/[0.15] cursor-pointer"
+                    : "border-white/[0.06] bg-white/[0.02] opacity-70 cursor-default"
+                }`}
+              >
+                <div className="min-w-0 pr-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-100">
+                    <Heart
+                      className={`h-3 w-3 shrink-0 ${isUnlocked ? "fill-rose-400 text-rose-400" : "text-zinc-500"}`}
+                    />
+                    <span>{m.title}</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-[10px] text-zinc-400">
+                    {isUnlocked
+                      ? `「${m.quote}」· 点击重温`
+                      : `封印中 · 还差 ${remain.toLocaleString("zh-CN")} 句解锁`}
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full border border-white/10 px-2 py-0.5 text-[10px] tabular-nums text-amber-200/80">
+                  {m.count.toLocaleString("zh-CN")}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Pet Stage */}
       <section className="relative flex shrink-0 flex-col items-center justify-center py-2">
@@ -541,6 +651,7 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <MilestoneCinemaModal event={cinemaEvent} onClose={() => setCinemaEvent(null)} />
     </div>
   );
 };

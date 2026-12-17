@@ -2,6 +2,17 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.2.0] — 2026-12-17 (Installer & Milestone Cinema)
+
+### Added
+- **Native Win32 resumable GGUF downloader** (`installer/model_downloader.c`, `installer/app_icon.rc`): zero-dependency WinHTTP GUI helper (`ModelDownloader.exe`, `195.5 KB` stripped) with manual `301`–`308` redirect handling preserving `Range` headers, `.part` pause/resume across 3 public mirror channels (`hf-mirror.com` direct, `hf-mirror.com` proxy, `huggingface.co` proxy) over TLS 1.2+, exact byte-size (`2,707,513,696` bytes) + `GGUF` magic header verification, and `--check-only` / `--quiet-if-valid` CLI flags.
+- **Password-free Windows 64-bit NSIS installer** (`installer/liubendou-setup-official.nsi`, `installer/README.md`): Unicode LZMA installer with x64 check, WebView2 & VC++ 2015–2022 runtime checks, opt-in autostart, 3-step model resolution (reuse existing valid file → copy colocated offline `.gguf` → run `ModelDownloader.exe`), configurable `/DBIN_DIR`, and clean password-free uninstall (no uninstall guard, preserves local chat archives).
+- **Milestone Cinema & progress gallery** (`src/components/MilestoneCinemaModal.tsx`, `src/App.tsx`, `src-tauri/src/lib.rs`): wires `memory.rs`'s `1,000` / `10,000` / `100,000`-message milestones into `bootstrap_state` and `send_message`, adds a clickable message-count progress bar and collapsible milestone list with replay, and renders a GSAP character-reveal + `canvas-confetti` ceremony modal on unlock.
+- **Installer toolchain inspection**: `scripts/liubendou_cli.py doctor` now reports optional `x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, and `makensis` availability; CI privacy grep now scans `installer/` as well.
+
+### Fixed
+- Stripped optional square brackets (`[shy]`, etc.) in frontend `toMoodKey` so milestone messages persisted by `memory.rs` retain their exact mood sprite after restart.
+
 ## [0.1.0] — 2026-12-17 (Initial Public Core Release)
 
 ### Added

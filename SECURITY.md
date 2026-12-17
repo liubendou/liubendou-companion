@@ -1,8 +1,8 @@
-# Security & Privacy Policy (`v0.1.0`)
+# Security & Privacy Policy (`v0.2.0`)
 
-- **100% offline by default**: `v0.1.0` contains zero telemetry, zero update polling, and zero hardcoded remote endpoints.
-- **No external calls unless configured**: Network requests are only sent to the local `127.0.0.1` `llama-server` sidecar, or to a custom OpenAI-compatible URL that you explicitly save inside Settings.
-- **No file mutation or uninstall lock**: Chat history is stored strictly in your local app data folder (plus an archive copy in `Documents/LiubendouArchive`). Standard Tauri NSIS builds uninstall cleanly with no password lock.
+- **100% offline desktop app by default**: The desktop application (`v0.2.0`) contains zero telemetry, zero update polling, and zero hardcoded remote endpoints.
+- **No external calls unless configured (or downloading during setup)**: The desktop app only talks to the local `127.0.0.1` `llama-server` sidecar, or to a custom OpenAI-compatible URL that you explicitly save inside Settings. The optional installer helper (`installer/model_downloader.c`) runs **only** during Windows NSIS installation when no valid local or colocated `.gguf` file exists, downloading from public `hf-mirror.com` / `huggingface.co` endpoints over TLS 1.2+ and verifying exact byte size and the `GGUF` magic header.
+- **No file mutation or uninstall lock**: Chat history is stored strictly in your local app data folder (plus an archive copy in `Documents/LiubendouArchive`). Both Tauri NSIS and `installer/liubendou-setup-official.nsi` uninstall cleanly with no password lock.
 
 ## Reporting a Vulnerability
 Report security issues privately via GitHub Security Advisories at `https://github.com/liubendou/liubendou-companion/security/advisories/new`.

@@ -30,7 +30,7 @@ jobs:
             | python3 scripts/mcp_server.py
       - name: Verify no hardcoded private endpoints or secret keys
         run: |
-          ! grep -rnE "BEGIN [A-Z ]*PRIVATE KEY|http://([0-9]{1,3}\.){3}[0-9]{1,3}" src src-tauri/src scripts | grep -vE "127\.0\.0\.1|0\.0\.0\.0"
+          ! grep -rnE "BEGIN [A-Z ]*PRIVATE KEY|http://([0-9]{1,3}\.){3}[0-9]{1,3}" src src-tauri/src scripts installer | grep -vE "127\.0\.0\.1|0\.0\.0\.0"
 
   rust-windows-check:
     runs-on: windows-latest

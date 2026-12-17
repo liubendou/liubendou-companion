@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Non-interactive developer CLI for Liubendou Companion (六本豆) v0.1.0.
+Non-interactive developer CLI for Liubendou Companion (六本豆) v0.2.0.
 Zero third-party dependencies (Python 3.9+ stdlib only).
 
 Subcommands:
@@ -29,14 +29,16 @@ def emit(data: dict, as_json: bool) -> None:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     tools = {name: bool(shutil.which(name)) for name in ("node", "npm", "cargo", "rustc", "python3")}
+    installer_tools = {name: bool(shutil.which(name)) for name in ("x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-windres", "makensis")}
     models_dir = ROOT / "src-tauri" / "resources" / "models"
     models = sorted(p.name for p in models_dir.glob("*.gguf")) if models_dir.is_dir() else []
     has_llama = (ROOT / "src-tauri" / "resources" / "bin" / "llama-server.exe").is_file()
     emit({
         "ok": True,
-        "version": "0.1.0",
+        "version": "0.2.0",
         "repo": str(ROOT),
         "tools": tools,
+        "optional_installer_tools": installer_tools,
         "bundled_llama_server_exe": has_llama,
         "local_gguf_models": models,
     }, args.json)
@@ -73,7 +75,7 @@ def cmd_validate_pet(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="liubendou_cli", description="Liubendou Companion CLI (v0.1.0)")
+    parser = argparse.ArgumentParser(prog="liubendou_cli", description="Liubendou Companion CLI (v0.2.0)")
     parser.add_argument("--json", action="store_true", help="Output structured JSON")
     parser.add_argument("-y", "--yes", "--non-interactive", action="store_true", help="Non-interactive mode")
     sub = parser.add_subparsers(dest="cmd", required=True)

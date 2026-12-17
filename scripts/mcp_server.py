@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Minimal zero-dependency stdio MCP (Model Context Protocol) helper server
-for Liubendou Companion (六本豆) v0.1.0.
+for Liubendou Companion (六本豆) v0.2.0.
 
 Tools:
   - lbd_doctor            Inspect build toolchain, llama-server.exe, and local GGUF models
@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 CLI = str(pathlib.Path(__file__).resolve().parent / "liubendou_cli.py")
-SERVER_INFO = {"name": "liubendou-companion-mcp", "version": "0.1.0"}
+SERVER_INFO = {"name": "liubendou-companion-mcp", "version": "0.2.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
