@@ -1,0 +1,60 @@
+{
+  "name": "liubendou-companion",
+  "version": "0.1.0",
+  "description": "Local-first Windows AI desktop companion built with Tauri 2, React 19, and llama.cpp (4B GGUF). Features a 6-mood watercolor Maltese sprite, 6 accessories, 7-hormone emotion engine, <os> inner monologue, and offline SQLite memory.",
+  "license": "AGPL-3.0-only",
+  "author": "liubendou <liubendou@users.noreply.github.com>",
+  "homepage": "https://github.com/liubendou/liubendou-companion#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/liubendou/liubendou-companion.git"
+  },
+  "bugs": {
+    "url": "https://github.com/liubendou/liubendou-companion/issues"
+  },
+  "keywords": [
+    "ai-companion",
+    "desktop-pet",
+    "tauri",
+    "rust",
+    "react",
+    "local-llm",
+    "llama-cpp",
+    "gguf",
+    "windows",
+    "offline-ai",
+    "e2ee",
+    "pwa"
+  ],
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0",
+    "canvas-confetti": "^1.9.3",
+    "clsx": "^2.1.1",
+    "gsap": "^3.12.7",
+    "lucide-react": "^0.475.0",
+    "motion": "^12.4.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "sonner": "^2.0.1",
+    "tailwind-merge": "^3.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@tauri-apps/cli": "^2.2.0",
+    "@types/canvas-confetti": "^1.9.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.2",
+    "vite": "^6.2.0"
+  }
+}

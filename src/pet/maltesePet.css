@@ -1,0 +1,192 @@
+/* 独立自包含样式：直接 import 到 neko-yandere-companion/src/main.ts 即可生效，零样式冲突 */
+.mpet-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mpet-stage {
+  position: relative;
+  width: var(--mpet-size, 186px);
+  height: var(--mpet-size, 186px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.mpet-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.mpet-hit {
+  position: absolute;
+  left: 14%;
+  width: 72%;
+  z-index: 3;
+}
+
+.mpet-hit-head {
+  top: 6%;
+  height: 44%;
+  cursor: grab;
+}
+
+.mpet-hit-head:active {
+  cursor: grabbing;
+}
+
+.mpet-hit-cheek {
+  top: 50%;
+  height: 44%;
+  cursor: pointer;
+}
+
+.mpet-coldwar {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  z-index: 4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #dff6ff;
+  background: rgba(24, 34, 62, 0.88);
+  border: 1px solid rgba(140, 230, 255, 0.55);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.mpet-typing {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(34, 22, 48, 0.92);
+  border: 1px solid rgba(255, 130, 175, 0.55);
+  pointer-events: none;
+}
+
+.mpet-paw {
+  font-size: 11px;
+}
+
+.mpet-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #ff8fbc;
+  animation: mpetDotBounce 1s ease-in-out infinite;
+}
+
+.mpet-dot:nth-child(3) {
+  animation-delay: 0.16s;
+}
+
+.mpet-dot:nth-child(4) {
+  animation-delay: 0.32s;
+}
+
+.mpet-toast {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  white-space: nowrap;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #fff3f8;
+  background: rgba(34, 20, 44, 0.92);
+  border: 1px solid var(--mpet-border, rgba(255, 118, 168, 0.55));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  animation: mpetToastIn 0.22s ease-out;
+}
+
+.mpet-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.mpet-mood-badge {
+  display: none;
+}
+
+.mpet-mini-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.55;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.mpet-root:hover .mpet-mini-tools {
+  opacity: 1;
+}
+
+.mpet-tool-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(32, 22, 46, 0.86);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.mpet-tool-btn:hover {
+  transform: scale(1.12);
+  background: rgba(255, 92, 138, 0.32);
+  border-color: rgba(255, 130, 175, 0.65);
+}
+
+.mpet-root .hidden {
+  display: none !important;
+}
+
+@keyframes mpetDotBounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+@keyframes mpetToastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}

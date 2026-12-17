@@ -1,0 +1,21 @@
+{
+  "id": "maltese-snowball",
+  "name": "戏精雪球小马 · 马尔济斯",
+  "version": "1.0.0",
+  "basePath": "./pets/maltese",
+  "preferredFormat": "webp",
+  "fallbackFormat": "png",
+  "moods": {
+    "tsundere": { "file": "tsundere.webp", "fallback": "tsundere.png", "badge": "傲娇抱爪" },
+    "yandere": { "file": "yandere.webp", "fallback": "yandere.png", "badge": "红丝带锁死" },
+    "shy": { "file": "shy.webp", "fallback": "shy.png", "badge": "捂脸破防" },
+    "pout": { "file": "pout.webp", "fallback": "pout.png", "badge": "背身冷战" },
+    "happy": { "file": "happy.webp", "fallback": "happy.png", "badge": "招手贴贴" },
+    "sleepy": { "file": "sleepy.webp", "fallback": "sleepy.png", "badge": "棉花糖打盹" }
+  },
+  "hitZones": {
+    "headTopRatio": 0.06,
+    "headBottomRatio": 0.48,
+    "cheekBottomRatio": 0.92
+  }
+}

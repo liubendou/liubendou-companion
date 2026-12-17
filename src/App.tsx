@@ -1,0 +1,546 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, Minimize2, Maximize2, Moon, Send, Settings, Sparkles, X } from "lucide-react";
+import { toast } from "sonner";
+import { ChatBubble, type ChatItem } from "./components/ChatBubble";
+import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
+import { ACCESSORY_LIST, type AccessoryId } from "./pet/accessories";
+import type { HormoneSnapshot, MoodKey, PetHitArea } from "./pet/types";
+
+const isTauri = Boolean(
+  typeof window !== "undefined" &&
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+);
+
+interface EngineStatus {
+  state: string;
+  backend: string;
+  port: number;
+  model_name: string;
+  detail: string;
+}
+
+interface LlmConfig {
+  base_url: string;
+  model: string;
+  api_key: string;
+}
+
+interface RawMessage {
+  role: string;
+  content: string;
+  mood: string;
+  created_at: string;
+  inner_os?: string;
+}
+
+const DEFAULT_HORMONES: HormoneSnapshot = {
+  dopamine: 42,
+  oxytocin: 66,
+  serotonin: 42,
+  cortisol: 38,
+  adrenaline: 60,
+  endorphin: 35,
+  melatonin: 20,
+  intimacy: 30,
+  mood: "tsundere",
+  streak_coax: 0,
+  cold_war_lock: 0,
+};
+
+const MOOD_LABELS: Record<MoodKey, string> = {
+  tsundere: "傲娇抱爪",
+  yandere: "红丝带锁死",
+  shy: "捂脸破防",
+  pout: "背身冷战",
+  happy: "招手贴贴",
+  sleepy: "棉花糖打盹",
+};
+
+const HORMONE_META: { key: keyof HormoneSnapshot; label: string; color: string }[] = [
+  { key: "dopamine", label: "多巴胺", color: "bg-amber-400" },
+  { key: "oxytocin", label: "催产素", color: "bg-pink-400" },
+  { key: "serotonin", label: "血清素", color: "bg-sky-400" },
+  { key: "cortisol", label: "皮质醇", color: "bg-rose-500" },
+  { key: "adrenaline", label: "肾上腺", color: "bg-orange-400" },
+  { key: "endorphin", label: "内啡肽", color: "bg-emerald-400" },
+  { key: "melatonin", label: "褪黑素", color: "bg-violet-400" },
+];
+
+function toMoodKey(raw?: string): MoodKey {
+  if (raw === "tsundere" || raw === "yandere" || raw === "shy" || raw === "pout" || raw === "happy" || raw === "sleepy") {
+    return raw;
+  }
+  return "tsundere";
+}
+
+export const App: React.FC = () => {
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [hormones, setHormones] = useState<HormoneSnapshot>(DEFAULT_HORMONES);
+  const [messages, setMessages] = useState<ChatItem[]>([
+    {
+      id: "preview-welcome",
+      role: "assistant",
+      content: "终于肯把我放出来了？先说好，我只是顺路待在你桌面上，才不是专门等你。",
+      mood: "tsundere",
+      innerOs: "其实刚开机就在偷看你会不会先点开我。",
+    },
+  ]);
+  const [engine, setEngine] = useState<EngineStatus>({
+    state: isTauri ? "starting" : "preview",
+    backend: "none",
+    port: 0,
+    model_name: "",
+    detail: isTauri ? "正在拉起本地 4B 引擎…" : "浏览器预览模式",
+  });
+  const [llmCfg, setLlmCfg] = useState<LlmConfig>({
+    base_url: "http://127.0.0.1:8080/v1",
+    model: "liubendou-embedded",
+    api_key: "",
+  });
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [miniMode, setMiniMode] = useState(false);
+  const [showHormones, setShowHormones] = useState(false);
+  const [showWardrobe, setShowWardrobe] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [accessory, setAccessory] = useState<AccessoryId>("none");
+  const [touchBubble, setTouchBubble] = useState<string | undefined>(undefined);
+
+  const petHostRef = useRef<HTMLDivElement | null>(null);
+  const petRendererRef = useRef<MaltesePetRenderer | null>(null);
+  const listEndRef = useRef<HTMLDivElement | null>(null);
+  const bubbleTimerRef = useRef<number | null>(null);
+
+  const mood: MoodKey = toMoodKey(hormones.mood);
+  const estBpm = useMemo(() => {
+    const raw = 68 + hormones.cortisol * 0.45 + hormones.adrenaline * 0.25 + (hormones.mood === "yandere" ? 22 : 0);
+    return Math.round(Math.min(168, Math.max(60, raw)));
+  }, [hormones]);
+
+  const showTempBubble = (text: string) => {
+    setTouchBubble(text);
+    if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+    bubbleTimerRef.current = window.setTimeout(() => setTouchBubble(undefined), 3200);
+  };
+
+  // Mount MaltesePetRenderer
+  useEffect(() => {
+    const host = petHostRef.current;
+    if (!host) return;
+    const renderer = new MaltesePetRenderer({
+      assetBasePath: "./pets/maltese",
+      stageSize: 168,
+      showHoverControls: true,
+      enableTauriDrag: isTauri,
+    });
+    renderer.mount(host);
+    renderer.onTouch((part: PetHitArea) => {
+      if (!isTauri) {
+        const mock: Record<PetHitArea, { m: MoodKey; t: string }> = {
+          head: { m: "shy", t: "……别随便揉我耳朵，会乱的。" },
+          cheek: { m: "tsundere", t: "啧，戳够了没有？" },
+          poke_spam: { m: "yandere", t: "再戳一下，今天就别想关掉我了。" },
+        };
+        const hit = mock[part];
+        setHormones((prev) => ({ ...prev, mood: hit.m }));
+        showTempBubble(hit.t);
+        return;
+      }
+      void (async () => {
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const res = await invoke<{ reaction: string; mood: string; hormones: HormoneSnapshot }>("touch_pet", { part });
+          setHormones({ ...res.hormones, mood: toMoodKey(res.mood) });
+          showTempBubble(res.reaction);
+        } catch (err) {
+          toast.error(String(err));
+        }
+      })();
+    });
+    petRendererRef.current = renderer;
+    return () => {
+      renderer.unmount();
+      petRendererRef.current = null;
+    };
+  }, []);
+
+  // Push visual state to renderer
+  useEffect(() => {
+    petRendererRef.current?.setState({
+      mood,
+      hormones,
+      isTyping: sending,
+      bubbleText: touchBubble,
+    });
+  }, [mood, hormones, sending, touchBubble]);
+
+  // Bootstrap from Tauri backend
+  useEffect(() => {
+    if (!isTauri) return;
+    const unsubs: (() => void)[] = [];
+    void (async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const { listen } = await import("@tauri-apps/api/event");
+        const data = await invoke<{
+          app_version: string;
+          hormones: HormoneSnapshot;
+          messages: RawMessage[];
+          engine: EngineStatus;
+          llm_cfg: LlmConfig;
+        }>("bootstrap_state");
+        setAppVersion(data.app_version || "0.1.0");
+        setHormones({ ...data.hormones, mood: toMoodKey(data.hormones.mood) });
+        setEngine(data.engine);
+        setLlmCfg(data.llm_cfg);
+        if (data.messages.length > 0) {
+          setMessages(
+            data.messages.map((m, idx) => ({
+              id: `db-${idx}-${m.created_at}`,
+              role: m.role === "user" ? "user" : "assistant",
+              content: m.content,
+              mood: toMoodKey(m.mood),
+              innerOs: m.inner_os || undefined,
+            }))
+          );
+        }
+        unsubs.push(
+          await listen<EngineStatus>("engine-status", (ev) => setEngine(ev.payload))
+        );
+        unsubs.push(
+          await listen<HormoneSnapshot>("hormones-updated", (ev) =>
+            setHormones({ ...ev.payload, mood: toMoodKey(ev.payload.mood) })
+          )
+        );
+      } catch (err) {
+        toast.error(`初始化失败：${String(err)}`);
+      }
+    })();
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, []);
+
+  useEffect(() => {
+    listEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, sending]);
+
+  const handleSend = async () => {
+    const trimmed = input.trim();
+    if (!trimmed || sending) return;
+    setInput("");
+    setMessages((prev) => [
+      ...prev,
+      { id: `u-${Date.now()}`, role: "user", content: trimmed, mood },
+    ]);
+    setSending(true);
+    if (!isTauri) {
+      window.setTimeout(() => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            content: "嗯哼，我听到了。不过这里是浏览器预览，用 `npm run tauri dev` 才能拉起本地 4B 大脑。",
+            mood: "happy",
+            innerOs: "快点在桌面端启动我啦。",
+            animateReveal: true,
+          },
+        ]);
+        setSending(false);
+      }, 450);
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const res = await invoke<{
+        reply: string;
+        inner_os: string;
+        mood: string;
+        hormones: HormoneSnapshot;
+      }>("send_message", { text: trimmed });
+      const nextMood = toMoodKey(res.mood);
+      setHormones({ ...res.hormones, mood: nextMood });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          content: res.reply,
+          mood: nextMood,
+          innerOs: res.inner_os || undefined,
+          animateReveal: true,
+        },
+      ]);
+    } catch (err) {
+      toast.error(`发送失败：${String(err)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    if (!isTauri) {
+      setShowSettings(false);
+      toast.success("预览模式已更新");
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const saved = await invoke<LlmConfig>("set_llm_config", { cfg: llmCfg });
+      setLlmCfg(saved);
+      setShowSettings(false);
+      toast.success("模型配置已保存");
+    } catch (err) {
+      toast.error(`保存失败：${String(err)}`);
+    }
+  };
+
+  const handleHide = async () => {
+    if (!isTauri) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("hide_main");
+  };
+
+  const handleCalm = async () => {
+    if (!isTauri) {
+      toast("预览模式：静静会将六本豆收进系统托盘 24 小时");
+      return;
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("enter_calm", { hours: 24 });
+  };
+
+  const engineDot =
+    engine.state === "ready"
+      ? "bg-emerald-400"
+      : engine.state === "starting"
+        ? "bg-amber-400 animate-pulse"
+        : engine.state === "preview"
+          ? "bg-sky-400"
+          : "bg-rose-400";
+
+  return (
+    <div
+      className={`companion-shell relative flex h-screen w-screen flex-col overflow-hidden rounded-[26px] border border-amber-200/20 text-zinc-100 select-none ${
+        miniMode ? "mini-mode bg-transparent border-transparent" : "bg-[#0e0918]/94 shadow-[0_24px_60px_rgba(0,0,0,0.72)] backdrop-blur-xl"
+      }`}
+    >
+      {/* Draggable Titlebar */}
+      <header
+        data-tauri-drag-region
+        className="titlebar flex shrink-0 items-center justify-between border-b border-white/10 bg-[#150e24]/85 px-3.5 py-2.5"
+      >
+        <div data-tauri-drag-region className="flex items-center gap-2 min-w-0">
+          <span className={`h-2 w-2 rounded-full ${engineDot}`} title={engine.detail} />
+          <span className="text-sm font-bold tracking-wide text-rose-50">六本豆</span>
+          <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200">
+            {MOOD_LABELS[mood]}
+          </span>
+          <span className="text-[10px] text-zinc-400">v{appVersion}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setShowHormones((v) => !v)}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-amber-200"
+            title="7 大激素状态"
+          >
+            <Activity className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => setShowWardrobe((v) => !v)}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-rose-200"
+            title="头饰衣橱"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => void handleCalm()}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-indigo-200"
+            title="静静（躲进托盘 24 小时）"
+          >
+            <Moon className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => setShowSettings(true)}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+            title="模型设置"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => setMiniMode((v) => !v)}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+            title={miniMode ? "展开聊天" : "纯桌宠模式"}
+          >
+            {miniMode ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            onClick={() => void handleHide()}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-600/80 hover:text-white"
+            title="收进托盘"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Pet Stage */}
+      <section className="relative flex shrink-0 flex-col items-center justify-center py-2">
+        <div ref={petHostRef} className="flex h-[176px] w-[200px] items-center justify-center" />
+        {!miniMode && (
+          <div className="mt-0.5 text-[10.5px] text-zinc-400">
+            {engine.state === "ready"
+              ? `本地引擎就绪 (${engine.backend})`
+              : engine.detail || "未检测到内置 4B，可在右上角配置 OpenAI 兼容接口"}
+          </div>
+        )}
+      </section>
+
+      {/* Optional 7-Hormone Panel */}
+      {!miniMode && showHormones && (
+        <div className="mx-3 mb-2 grid grid-cols-7 gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] px-2.5 py-2">
+          {HORMONE_META.map((h) => {
+            const val = Number(hormones[h.key] ?? 0);
+            return (
+              <div key={h.key} className="flex flex-col items-center gap-1">
+                <div className="flex h-10 w-full items-end overflow-hidden rounded-md bg-white/5">
+                  <div className={`w-full rounded-md transition-all ${h.color}`} style={{ height: `${Math.max(8, Math.min(100, val))}%` }} />
+                </div>
+                <span className="text-[9px] text-zinc-400">{h.label}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Optional Accessory Wardrobe */}
+      {!miniMode && showWardrobe && (
+        <div className="mx-3 mb-2 flex flex-wrap justify-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] p-2">
+          {ACCESSORY_LIST.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => {
+                setAccessory(item.id);
+                petRendererRef.current?.setAccessory(item.id);
+              }}
+              className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                accessory === item.id
+                  ? "border-amber-300/60 bg-amber-400/20 text-amber-100"
+                  : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+              }`}
+            >
+              {item.icon} {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Chat List */}
+      {!miniMode && (
+        <>
+          <main className="lbd-scroll flex-1 space-y-2.5 overflow-y-auto px-3.5 pb-3 select-text">
+            {messages.map((msg) => (
+              <ChatBubble
+                key={msg.id}
+                msg={msg}
+                currentBpm={estBpm}
+                onInterceptSecret={() => {}}
+                onRecallMissed={() => {}}
+                onHeartbeatPulse={() => {}}
+              />
+            ))}
+            {sending && (
+              <div className="px-2 text-xs text-rose-200/75">六本豆正在打字…</div>
+            )}
+            <div ref={listEndRef} />
+          </main>
+
+          {/* Input Bar */}
+          <footer className="shrink-0 border-t border-white/10 bg-[#120c1f]/90 p-3">
+            <div className="flex items-center gap-2 rounded-2xl border border-white/15 bg-black/35 px-3 py-1.5 focus-within:border-rose-400/55">
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                placeholder="和六本豆说点什么…（长按回复可偷看内心 OS）"
+                className="flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              />
+              <button
+                onClick={() => void handleSend()}
+                disabled={sending || !input.trim()}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow transition hover:brightness-110 disabled:opacity-40"
+                title="发送"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
+
+      {/* Optional OpenAI-Compatible Endpoint Settings Modal */}
+      {showSettings && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-amber-200/25 bg-[#161026] p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-rose-50">模型接口设置（可选）</h2>
+              <button onClick={() => setShowSettings(false)} className="text-zinc-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-[11px] leading-relaxed text-zinc-400">
+              默认自动连接内置 <code className="text-amber-200">llama-server</code>（127.0.0.1）。若未放置 GGUF，也可填写任意本地 Ollama / OpenAI 兼容接口。
+            </p>
+            <div className="space-y-2.5 text-xs">
+              <label className="block">
+                <span className="mb-1 block text-zinc-300">Base URL</span>
+                <input
+                  value={llmCfg.base_url}
+                  onChange={(e) => setLlmCfg({ ...llmCfg, base_url: e.target.value })}
+                  className="w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-zinc-100 focus:border-rose-400/60 focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-zinc-300">Model</span>
+                <input
+                  value={llmCfg.model}
+                  onChange={(e) => setLlmCfg({ ...llmCfg, model: e.target.value })}
+                  className="w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-zinc-100 focus:border-rose-400/60 focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-zinc-300">API Key（本地可留空）</span>
+                <input
+                  type="password"
+                  value={llmCfg.api_key}
+                  onChange={(e) => setLlmCfg({ ...llmCfg, api_key: e.target.value })}
+                  className="w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-zinc-100 focus:border-rose-400/60 focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={() => setShowSettings(false)}
+                className="rounded-xl border border-white/15 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/10"
+              >
+                取消
+              </button>
+              <button
+                onClick={() => void handleSaveSettings()}
+                className="rounded-xl bg-gradient-to-r from-rose-500 to-pink-600 px-3.5 py-1.5 text-xs font-semibold text-white"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

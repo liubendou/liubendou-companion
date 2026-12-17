@@ -1,0 +1,96 @@
+<div align="center">
+  <h1>六本豆 · Liubendou Companion</h1>
+  <p><strong>基于 Tauri 2、React 19 与 llama.cpp（本地 4B GGUF）的本地优先 Windows 桌面 AI 伴侣。</strong></p>
+  <p>
+    <a href="https://github.com/liubendou/liubendou-companion/releases"><img src="https://img.shields.io/github/v/release/liubendou/liubendou-companion?include_prereleases&style=flat-square" alt="Release"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0"></a>
+    <img src="https://img.shields.io/badge/Windows_10/11_x64-0078D6?style=flat-square" alt="Windows">
+    <a href="README.md"><img src="https://img.shields.io/badge/Docs-English-informational?style=flat-square" alt="English"></a>
+  </p>
+
+  <p>
+    <img src="./assets/demo-showcase.gif" alt="六本豆 v0.1.0 功能演示" width="760">
+  </p>
+</div>
+
+**六本豆（Liubendou Companion）** 是一个使用 **Rust（Tauri 2）** 与 **TypeScript（React 19）** 编写的开源本地 Windows 桌面恋爱伴侣，通过 **llama.cpp**（优先 `Vulkan` 显卡加速，自动降级 CPU）在本地离线运行 **4B GGUF** 模型。首发 **`v0.1.0`** 核心版仅 **7,817 行代码**（前端主包 `103.77 kB` gzip），包含 6 表情水彩风雪白马尔济斯桌宠（**252.2 KB** WebP）、6 款动态头饰、**7 大仿生激素**状态机、`<os>` 反差内心独白、可插拔 `PetRenderer` 接口与本地 SQLite 记忆，**开箱纯离线、零后台联网请求**。
+
+> **分批开源路线**：`v0.1.0` 先公开干净易读的核心版；后续 `v0.2.0` → `v0.9.x` 将按版本陆续开源断点续传安装器、实时心率条、边缘偷看、删字抓包/道具箱、36 阶交换秘密、暗夜阁楼、物理巡逻小狗、4 套声色歌词舞台、顶部灵动岛、桌面大捣蛋与可选 E2E 手机传呼机。欢迎点 **Star / Watch** 追更！
+
+---
+
+## 使用前后对比（Before / After）
+
+| 常规方案（Before） | 使用六本豆 `v0.1.0`（After） |
+| :--- | :--- |
+| 依赖云端 API Key、聊天记录上传第三方；传统 Electron 桌面壳体积大、内存高。 | **100% 本地 4B 离线推理**（默认零外联）；`103.77 kB` gzip JS + `7.33 kB` gzip CSS；`2.74 s` 构建；6 表情物理弹簧马尔济斯桌宠 + 7 激素状态机 + `<os>` 内心独白 + 本地 SQLite 持久化。 |
+
+---
+
+## 最快上手：让你的 AI 帮你装
+
+把下面这句话发给 **Claude Code / Cursor / Codex / Antigravity**：
+
+> 帮我克隆并配置 `https://github.com/liubendou/liubendou-companion`，执行 `python3 scripts/liubendou_cli.py --json --yes doctor` 检查环境、校验内置桌宠素材包，并确认 `npm run build` 能成功。
+
+或安装自带 Agent Skill：
+
+```bash
+npx skills add liubendou/liubendou-companion
+```
+
+### 30 秒本地构建（Windows 10/11 64 位）
+
+```bash
+git clone https://github.com/liubendou/liubendou-companion.git
+cd liubendou-companion
+npm install
+npm run build
+# 将 llama-server.exe（及配套 DLL）放入 src-tauri/resources/bin/
+# 将任意 4B GGUF 模型放入 src-tauri/resources/models/（详见 docs/quickstart.md）
+# 也可在应用右上角设置里直接填写本地 Ollama / OpenAI 兼容接口
+npm run tauri dev
+```
+
+---
+
+## `v0.1.0` 核心功能
+
+- **离线 4B 本地侧车（`sidecar.rs` / `llm.rs`）**：自动在 `127.0.0.1` 拉起 `llama-server.exe`，优先 Vulkan 加速并自动降级 CPU；支持在设置弹窗切换自定义 Ollama / OpenAI 兼容接口。
+- **人格内核 & 7 大仿生激素（`persona.rs` / `emotion.rs`）**：多巴胺、催产素、血清素、皮质醇、肾上腺素、内啡肽、褪黑素 7 项慢变量每 60 秒演化，支持点击顶部按钮展开实时 7 柱状态条。
+- **双轨 `<os>` 内心独白（`ChatBubble.tsx`）**：每句台词都附带一条隐藏的反差 `<os>...</os>` 内心戏，长按回复气泡即可偷看。
+- **6 表情雪白马尔济斯桌宠（`MaltesePetRenderer.ts`）**：`tsundere` / `yandere` / `shy` / `pout` / `happy` / `sleepy` 高清透明原画（**252.2 KB** WebP），支持 60fps 弹簧形变、视线追随、揉头/戳脸/狂戳彩蛋、6 款动态头饰、扔网球玩具与轻量微音效。
+- **无边框拖拽 & 纯桌宠模式 & 系统托盘**：支持一键收起成纯悬浮小狗、一键「静静」躲进托盘 24 小时，SQLite（`rusqlite`）本地持久化并自动备份到文档目录。
+
+---
+
+## 开源路线图（`v0.2.0` → `v0.9.x`）
+
+- [x] **`v0.1.0`** — 离线 4B 核心、7 激素引擎、`<os>` 内心独白、6 表情马尔济斯 + 6 款头饰、SQLite 记忆、CLI/MCP/Skill
+- [ ] **`v0.2.0`** — 原生 Win32 断点续传模型下载器、免密码 NSIS 安装器、里程碑剧场
+- [ ] **`v0.3.0`** — 实时心率条、前台窗口感知、冷战与哄人破防机制
+- [ ] **`v0.4.0`** — 边缘偷看浮窗与第四面墙彩蛋
+- [ ] **`v0.5.0`** — 删字抓包、可选剪贴板吃醋、整活道具箱、10 秒对视赌约、手写便签与红丝带
+- [ ] **`v0.6.0`** — 36 阶深夜交换秘密、黑话本、高光罐子、秘密抽屉与台灯细雨陪伴
+- [ ] **`v0.7.0`** — 暗夜阁楼、物理跳窗巡逻小狗、潜意识做梦、关系星图、时光胶囊与可选 E2E 手机传呼机 PWA
+- [ ] **`v0.8.0`** — 4 套声色歌词舞台（浮名 / 流光 / 莫奈 / 经典）与可逆 `WorkerW` 歌词壁纸
+- [ ] **`v0.9.0+`** — 桌面大捣蛋 4 档恶作剧、顶部灵动岛、阁楼动态壁纸、魔法拖入、老板键（`Ctrl+Shift+H`）与 WebView2 异步建窗热修
+
+---
+
+## 实测体量（`v0.1.0`）
+
+运行 `python3 benchmarks/measure_repo.py --json --yes` 复现：
+
+| 指标 | `v0.1.0` 实测值 |
+| :--- | ---: |
+| 源码总行数（Rust / TS+TSX / CSS） | **7,817 行**（`4,954` / `2,428` / `435`） |
+| `tsc && vite build` 耗时 | **2.74 s**（`vite build` `1.56 s`） |
+| Windows 交叉编译 `cargo check --release` | **1.61 s**（0 报错、0 警告） |
+| 主 JS / CSS 体积（gzip） | **103.77 kB** / **7.33 kB** |
+| 6 表情马尔济斯 WebP 素材总计 | **252.2 KB** |
+| 默认后台外联请求数 | **0** |
+
+## 开源协议
+
+本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0-only）**，详见 [`LICENSE`](./LICENSE)。

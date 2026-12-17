@@ -1,0 +1,45 @@
+# Dependencies & frontend build
+node_modules/
+dist/
+dist-ssr/
+*.local
+.env
+.env.*
+!.env.example
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+src-tauri/.cargo/config.toml
+
+# Large runtime binaries & GGUF models (downloaded at build/install time)
+src-tauri/resources/bin/*.exe
+src-tauri/resources/bin/*.dll
+src-tauri/resources/bin/*.so
+src-tauri/resources/bin/*.dylib
+src-tauri/resources/models/*.gguf
+src-tauri/resources/models/*.bin
+src-tauri/resources/models/*.part
+
+# Precompiled installer helpers & release packages
+installer/*.exe
+installer/*.res
+release-out/
+*.exe
+*.msi
+*.zip
+
+# Python / local runtime state
+server/__pycache__/
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+
+# Editor & OS junk
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log

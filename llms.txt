@@ -1,0 +1,11 @@
+# Liubendou Companion (六本豆) v0.1.0
+
+> Local-first Windows AI desktop companion built with Tauri 2 (Rust), React 19 (TypeScript), and llama.cpp (offline 4B GGUF). AGPL-3.0-only, 7,817 LOC core, 103.77 kB gzip JS entry, 6-mood Maltese sprite (252.2 KB WebP), 6 dynamic accessories, 7-hormone emotion engine, <os> inner monologue, and offline SQLite memory with zero background network calls.
+
+## Core Links
+- [README (EN)](https://github.com/liubendou/liubendou-companion/blob/main/README.md)
+- [README (简体中文)](https://github.com/liubendou/liubendou-companion/blob/main/README.zh-CN.md)
+- [Quickstart](https://github.com/liubendou/liubendou-companion/blob/main/docs/quickstart.md)
+- [Architecture](https://github.com/liubendou/liubendou-companion/blob/main/docs/architecture.md)
+- [Benchmarks](https://github.com/liubendou/liubendou-companion/blob/main/benchmarks/README.md)
+- [Agent Skill](https://github.com/liubendou/liubendou-companion/blob/main/skills/liubendou-companion/SKILL.md)

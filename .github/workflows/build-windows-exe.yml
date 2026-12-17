@@ -1,0 +1,67 @@
+name: Build Windows Installer (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      gguf_url:
+        description: "Optional 4B GGUF model URL (leave blank to build lightweight installer without bundled weights)"
+        required: false
+        default: ""
+      gguf_name:
+        description: "Model filename when bundling weights"
+        required: false
+        default: "liubendou-4b-q4_k_m.gguf"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Download llama.cpp Windows Vulkan binary
+        shell: pwsh
+        run: |
+          $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
+          $asset = $null
+          foreach ($r in $releases) {
+            $found = $r.assets | Where-Object { $_.name -match "win-vulkan-x64\.zip$" } | Select-Object -First 1
+            if ($found) { $asset = $found; break }
+          }
+          if (-not $asset) { throw "Could not find llama.cpp win-vulkan-x64.zip asset" }
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile llama-vulkan.zip
+          Expand-Archive -Path llama-vulkan.zip -DestinationPath llama-tmp -Force
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/bin | Out-Null
+          Copy-Item llama-tmp/llama-server.exe src-tauri/resources/bin/
+          Copy-Item llama-tmp/*.dll src-tauri/resources/bin/ -ErrorAction SilentlyContinue
+
+      - name: Download optional GGUF model
+        if: ${{ inputs.gguf_url != '' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/models | Out-Null
+          curl.exe -fsSL --retry 3 "${{ inputs.gguf_url }}" -o "src-tauri/resources/models/${{ inputs.gguf_name }}"
+
+      - name: Build Tauri NSIS bundle (standard password-free open-source build)
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Upload Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Liubendou-Companion-Win64-Installer
+          path: src-tauri/target/release/bundle/nsis/*.exe

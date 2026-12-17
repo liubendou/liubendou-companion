@@ -1,0 +1,243 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-family: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* 高级丝绒微滚动条 */
+.lbd-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.lbd-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lbd-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+.lbd-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(251, 113, 133, 0.4);
+}
+
+/* 纯桌宠挂机模式：平时隐藏标题栏只剩雪白马尔济斯，鼠标移上去柔和浮现 */
+.companion-shell.mini-mode .titlebar {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.companion-shell.mini-mode:hover .titlebar {
+  opacity: 1;
+}
+
+/* 吃醋审讯室暗红胶片暗角滤镜 */
+.interrogation-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 42%,
+    rgba(159, 18, 57, 0.34) 84%,
+    rgba(136, 19, 55, 0.62) 100%
+  );
+  animation: vignettePulse 1.4s ease-in-out infinite;
+}
+
+@keyframes vignettePulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* DDLC / MiSide 级 0.6s 暗红 CRT 故障小剧场 */
+.crt-glitch-shell {
+  animation: crtShake 0.55s steps(2, end);
+}
+
+.crt-glitch-overlay {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(225, 29, 72, 0.22) 0px,
+      rgba(225, 29, 72, 0.22) 2px,
+      transparent 2px,
+      transparent 5px
+    ),
+    radial-gradient(circle at 50% 50%, rgba(244, 63, 94, 0.28), rgba(15, 2, 10, 0.82));
+  mix-blend-mode: screen;
+  animation: crtFlash 0.6s steps(3, end) forwards;
+}
+
+@keyframes crtShake {
+  0% { transform: translate(0, 0) skewX(0deg); filter: hue-rotate(0deg) contrast(1); }
+  20% { transform: translate(-4px, 2px) skewX(-3deg); filter: hue-rotate(-18deg) contrast(1.45); }
+  40% { transform: translate(5px, -2px) skewX(4deg); filter: hue-rotate(12deg) contrast(1.6); }
+  60% { transform: translate(-3px, -1px) skewX(-2deg); filter: contrast(1.3); }
+  80% { transform: translate(2px, 1px) skewX(1deg); }
+  100% { transform: translate(0, 0) skewX(0deg); filter: none; }
+}
+
+@keyframes crtFlash {
+  0% { opacity: 0.95; }
+  50% { opacity: 0.45; }
+  75% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
+/* Magic UI 流光边框旋转关键帧 */
+@keyframes spinBeam {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+/* 独立桌宠挂载槽动效 */
+.pet-stage {
+  position: relative;
+  width: 158px;
+  height: 152px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--pet-aura, rgba(251, 113, 133, 0.25)) 0%, transparent 72%);
+  animation: petBreathe 3.6s ease-in-out infinite;
+}
+
+.pet-stage.mood-yandere {
+  animation: petYanderePulse 1.9s ease-in-out infinite;
+}
+
+.pet-svg {
+  width: 146px;
+  height: 140px;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.65));
+}
+
+.pet-mood-badge {
+  display: none;
+}
+
+@keyframes petBreathe {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes petYanderePulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.032);
+  }
+}
+
+/* v0.7.0 3D 玻璃翻转（正面极简聊天 <-> 背面他的秘密阁楼） */
+.flip-scene {
+  perspective: 1500px;
+}
+
+.flip-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.68s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.flip-card.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-face-back {
+  transform: rotateY(180deg);
+}
+
+/* 房间微尘 / 萤火虫 / 窗外细雨动效 */
+.room-dust {
+  position: absolute;
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(254, 240, 138, 0.72);
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.7);
+  animation: dustFloat 6.5s ease-in-out infinite;
+}
+
+@keyframes dustFloat {
+  0%, 100% {
+    transform: translate(0, 0);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translate(6px, -14px);
+    opacity: 0.85;
+  }
+}
+
+.room-firefly {
+  animation: fireflyGlow 2.8s ease-in-out infinite;
+}
+
+@keyframes fireflyGlow {
+  0%, 100% {
+    opacity: 0.3;
+    transform: translateY(0px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.room-raindrop {
+  position: absolute;
+  top: -18px;
+  width: 1px;
+  height: 18px;
+  background: linear-gradient(to bottom, transparent, rgba(191, 219, 254, 0.8));
+  transform: rotate(10deg);
+  animation: rainFall 0.9s linear infinite;
+}
+
+@keyframes rainFall {
+  0% {
+    transform: translate(0, -20px) rotate(10deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-18px, 240px) rotate(10deg);
+    opacity: 0;
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Liubendou Companion (六本豆)",
+  "description": "Local-first Windows AI desktop companion (v0.1.0 core, 7,817 LOC) written in Rust (Tauri 2) and TypeScript (React 19) using llama.cpp for offline 4B GGUF inference, featuring a 6-mood Maltese sprite, 6 accessories, 7-hormone state machine, and <os> inner monologue.",
+  "folders": ["docs", "benchmarks", "skills"],
+  "excludeFolders": [".github", "dist", "node_modules", "assets", "src-tauri/target"],
+  "excludeFiles": ["CHANGELOG.md", "package-lock.json", "Cargo.lock"],
+  "rules": [
+    "v0.1.0 runs 100% offline with zero hardcoded remote endpoints.",
+    "Always invoke scripts/liubendou_cli.py with --json --yes before the subcommand."
+  ]
+}

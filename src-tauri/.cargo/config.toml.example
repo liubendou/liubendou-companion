@@ -1,0 +1,13 @@
+# Optional Cargo configuration example.
+# Copy to `src-tauri/.cargo/config.toml` (git-ignored) if cross-compiling from Linux
+# or if you prefer a regional crates.io mirror.
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+ar = "x86_64-w64-mingw32-ar"
+
+# Optional crates.io mirror (e.g. Mainland China):
+# [source.crates-io]
+# replace-with = "rsproxy-sparse"
+# [source.rsproxy-sparse]
+# registry = "sparse+https://rsproxy.cn/index/"
