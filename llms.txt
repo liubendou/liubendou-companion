@@ -1,6 +1,6 @@
-# Liubendou Companion (六本豆) v0.4.0
+# Liubendou Companion (六本豆) v0.5.0
 
-> Local-first Windows AI desktop companion built with Tauri 2 (Rust), React 19 (TypeScript), and llama.cpp (offline 4B GGUF). AGPL-3.0-only, 9,646 LOC (Rust/TS/CSS/C), 2 window modes (main + transparent right-edge peek overlay), 110.56 kB gzip JS entry, 6-mood Maltese sprite (252.2 KB WebP), 6 dynamic accessories, 7-hormone emotion engine, live ECG heartbeat bar (66-148 bpm), strictly local foreground window awareness, interrogation/5-minute fake-block/coaxing dynamics, <os> inner monologue, milestone cinema (1k/10k/100k messages), optional password-free NSIS installer with a 195.5 KB resumable Win32 GGUF downloader, and offline SQLite memory with zero background network calls from the desktop app.
+> Local-first Windows AI desktop companion built with Tauri 2 (Rust), React 19 (TypeScript), and llama.cpp (offline 4B GGUF). AGPL-3.0-only, 10,709 LOC (Rust/TS/CSS/C), 3 window modes (main + transparent peek + transparent sticky-note/doodle), 116.39 kB gzip JS entry, 6-mood Maltese sprite (252.2 KB WebP), 6 dynamic accessories, 7-hormone emotion engine, live ECG heartbeat bar (66-148 bpm), strictly local foreground window awareness, prop box, 10 s stare contract, creeping ribbons, deleted-draft snitching & opt-in clipboard teasing (disabled by default), interrogation/5-minute fake-block/coaxing dynamics, <os> inner monologue, milestone cinema (1k/10k/100k messages), optional password-free NSIS installer with a 195.5 KB resumable Win32 GGUF downloader, and offline SQLite memory with zero background network calls from the desktop app.
 
 ## Core Links
 - [README (EN)](https://github.com/liubendou/liubendou-companion/blob/main/README.md)

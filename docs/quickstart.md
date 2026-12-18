@@ -1,4 +1,4 @@
-# Quickstart Guide (`v0.4.0`)
+# Quickstart Guide (`v0.5.0`)
 
 ## 1. Prerequisites
 - **OS**: Windows 10 / 11 (64-bit) with WebView2 Runtime (or Linux for cross-compilation via `x86_64-pc-windows-gnu`)

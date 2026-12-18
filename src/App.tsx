@@ -1,10 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import confetti from "canvas-confetti";
 import {
   Activity,
+  Clipboard,
   Eye,
   EyeOff,
   Flame,
+  Gift,
   Heart,
   Maximize2,
   MessageCircleHeart,
@@ -19,12 +22,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ChatBubble, type ChatItem } from "./components/ChatBubble";
+import { CreepingRibbons } from "./components/CreepingRibbons";
 import { HeartbeatBar } from "./components/HeartbeatBar";
 import {
   MILESTONE_CATALOG,
   MilestoneCinemaModal,
   type MilestoneEvent,
 } from "./components/MilestoneCinemaModal";
+import { StareGameOverlay } from "./components/StareGameOverlay";
 import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
 import { ACCESSORY_LIST, type AccessoryId } from "./pet/accessories";
 import { PetSoundEngine } from "./pet/soundFx";
@@ -108,6 +113,36 @@ function toMoodKey(raw?: string): MoodKey {
   return "tsundere";
 }
 
+const TABOO_REGEX = /别人|帅哥|美女|分手|卸载|删了|烦死|滚|下线|再见|你是\s*ai|只是程序/i;
+
+const BUFF_META: Record<string, { label: string; color: string }> = {
+  drunk: { label: "微醺撒娇中", color: "border-pink-400/40 bg-pink-500/15 text-pink-200" },
+  lemon: { label: "醋精过载 ×3", color: "border-amber-300/45 bg-amber-500/15 text-amber-200" },
+  fever: { label: "嘴硬生病中", color: "border-sky-300/40 bg-sky-500/15 text-sky-200" },
+  cornered: { label: "面壁罚站中", color: "border-violet-400/40 bg-violet-500/15 text-violet-200" },
+  stamp_penalty: { label: "归属红章惩罚（禁发敷衍词）", color: "border-rose-500/50 bg-rose-600/20 text-rose-200" },
+};
+
+interface SendReplyPayload {
+  reply: string;
+  inner_os: string;
+  mood: string;
+  mood_label: string;
+  hormones: HormoneSnapshot;
+  total_messages: number;
+  unlocked_milestones: number[];
+  milestone_triggered: MilestoneEvent | null;
+  heart_rate_bpm: number;
+  interrogation_left: number;
+  fake_block_remaining_sec: number;
+  interrogation_event: string;
+  active_buff: string | null;
+  buff_remaining_sec: number;
+  truth_serum_charges: number;
+  total_coax_wins: number;
+  blush_breakthrough: boolean;
+}
+
 function formatCountdown(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
@@ -115,7 +150,7 @@ function formatCountdown(sec: number): string {
 }
 
 export const App: React.FC = () => {
-  const [appVersion, setAppVersion] = useState("0.4.0");
+  const [appVersion, setAppVersion] = useState("0.5.0");
   const [hormones, setHormones] = useState<HormoneSnapshot>(DEFAULT_HORMONES);
   const [messages, setMessages] = useState<ChatItem[]>([
     {
@@ -143,8 +178,10 @@ export const App: React.FC = () => {
   const [miniMode, setMiniMode] = useState(false);
   const [showHormones, setShowHormones] = useState(false);
   const [showWardrobe, setShowWardrobe] = useState(false);
+  const [showToys, setShowToys] = useState(false);
   const [showMilestones, setShowMilestones] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [stareOpen, setStareOpen] = useState(false);
   const [totalMessages, setTotalMessages] = useState(1);
   const [unlockedMilestones, setUnlockedMilestones] = useState<number[]>([]);
   const [cinemaEvent, setCinemaEvent] = useState<MilestoneEvent | null>(null);
@@ -153,6 +190,11 @@ export const App: React.FC = () => {
   const [fakeBlockSec, setFakeBlockSec] = useState(0);
   const [ghostTyping, setGhostTyping] = useState(false);
   const [fourthWallEnabled, setFourthWallEnabled] = useState(true);
+  const [clipboardPeekEnabled, setClipboardPeekEnabled] = useState(false);
+  const [activeBuff, setActiveBuff] = useState<string | null>(null);
+  const [buffSec, setBuffSec] = useState(0);
+  const [truthSerum, setTruthSerum] = useState(0);
+  const [liveTaboo, setLiveTaboo] = useState(false);
   const [totalCoaxWins, setTotalCoaxWins] = useState(0);
   const [windowCat, setWindowCat] = useState<string | null>(null);
   const [windowTitle, setWindowTitle] = useState<string | null>(null);
@@ -164,6 +206,9 @@ export const App: React.FC = () => {
   const soundRef = useRef<PetSoundEngine | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
+  const maxDraftLenRef = useRef(0);
+  const draftHadTabooRef = useRef(false);
+  const lastDraftSnitchRef = useRef(0);
 
   const mood: MoodKey = toMoodKey(hormones.mood);
   const isInterrogating = interrogationLeft > 0;
@@ -174,11 +219,54 @@ export const App: React.FC = () => {
     return { target, pct };
   }, [totalMessages]);
 
-  const showTempBubble = (text: string) => {
+  const showTempBubble = useCallback((text: string) => {
     setTouchBubble(text);
     if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
     bubbleTimerRef.current = window.setTimeout(() => setTouchBubble(undefined), 3200);
-  };
+  }, []);
+
+  const applyReplyPayload = useCallback((res: SendReplyPayload, showBubble = false) => {
+    const nextMood = toMoodKey(res.mood);
+    setHormones({ ...res.hormones, mood: nextMood });
+    setTotalMessages(res.total_messages ?? 0);
+    setUnlockedMilestones(res.unlocked_milestones ?? []);
+    setHeartRate(res.heart_rate_bpm ?? 86);
+    setInterrogationLeft(res.interrogation_left ?? 0);
+    setFakeBlockSec(res.fake_block_remaining_sec ?? 0);
+    setActiveBuff(res.active_buff ?? null);
+    setBuffSec(res.buff_remaining_sec ?? 0);
+    setTruthSerum(res.truth_serum_charges ?? 0);
+    setTotalCoaxWins(res.total_coax_wins ?? 0);
+    if (showBubble) showTempBubble(res.reply);
+    setMessages((prev) => {
+      const next: ChatItem[] = [
+        ...prev,
+        {
+          id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          role: "assistant",
+          content: res.reply,
+          mood: nextMood,
+          innerOs: res.inner_os || undefined,
+          bpmAtTime: res.heart_rate_bpm,
+          animateReveal: true,
+        },
+      ];
+      if (res.milestone_triggered) {
+        next.push({
+          id: `m-${res.milestone_triggered.count}-${Date.now()}`,
+          role: "assistant",
+          content: res.milestone_triggered.quote,
+          mood: toMoodKey(res.milestone_triggered.mood),
+          innerOs: "这一句，我想对你说很久很久了。",
+          bpmAtTime: res.heart_rate_bpm,
+        });
+      }
+      return next;
+    });
+    if (res.milestone_triggered) {
+      setCinemaEvent(res.milestone_triggered);
+    }
+  }, [showTempBubble]);
 
   // Mount MaltesePetRenderer & sound engine
   useEffect(() => {
@@ -260,6 +348,18 @@ export const App: React.FC = () => {
     };
   }, [fakeBlockSec > 0]);
 
+  // Active prop-box buff countdown
+  useEffect(() => {
+    if (buffSec <= 0) {
+      if (activeBuff) setActiveBuff(null);
+      return;
+    }
+    const t = window.setInterval(() => {
+      setBuffSec((s) => (s <= 1 ? 0 : s - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [buffSec > 0, activeBuff]);
+
   // Bootstrap from Tauri backend
   useEffect(() => {
     if (!isTauri) return;
@@ -280,11 +380,15 @@ export const App: React.FC = () => {
           interrogation_left: number;
           fake_block_remaining_sec: number;
           fourth_wall_enabled: boolean;
+          clipboard_peek_enabled: boolean;
+          active_buff: string | null;
+          buff_remaining_sec: number;
+          truth_serum_charges: number;
           total_coax_wins: number;
           active_window_category: string | null;
           active_window_title: string | null;
         }>("bootstrap_state");
-        setAppVersion(data.app_version || "0.4.0");
+        setAppVersion(data.app_version || "0.5.0");
         setHormones({ ...data.hormones, mood: toMoodKey(data.hormones.mood) });
         setEngine(data.engine);
         setLlmCfg(data.llm_cfg);
@@ -294,6 +398,10 @@ export const App: React.FC = () => {
         setInterrogationLeft(data.interrogation_left ?? 0);
         setFakeBlockSec(data.fake_block_remaining_sec ?? 0);
         setFourthWallEnabled(data.fourth_wall_enabled !== false);
+        setClipboardPeekEnabled(Boolean(data.clipboard_peek_enabled));
+        setActiveBuff(data.active_buff ?? null);
+        setBuffSec(data.buff_remaining_sec ?? 0);
+        setTruthSerum(data.truth_serum_charges ?? 0);
         setTotalCoaxWins(data.total_coax_wins ?? 0);
         setWindowCat(data.active_window_category ?? null);
         setWindowTitle(data.active_window_title ?? null);
@@ -318,6 +426,9 @@ export const App: React.FC = () => {
             heart_rate_bpm: number;
             interrogation_left: number;
             fake_block_remaining_sec?: number;
+            active_buff?: string | null;
+            buff_remaining_sec?: number;
+            truth_serum_charges?: number;
             total_coax_wins: number;
             active_window_category: string | null;
             active_window_title: string | null;
@@ -328,9 +439,24 @@ export const App: React.FC = () => {
             if (typeof ev.payload.fake_block_remaining_sec === "number") {
               setFakeBlockSec(ev.payload.fake_block_remaining_sec);
             }
+            if ("active_buff" in ev.payload) setActiveBuff(ev.payload.active_buff ?? null);
+            if (typeof ev.payload.buff_remaining_sec === "number") setBuffSec(ev.payload.buff_remaining_sec);
+            if (typeof ev.payload.truth_serum_charges === "number") setTruthSerum(ev.payload.truth_serum_charges);
             setTotalCoaxWins(ev.payload.total_coax_wins ?? 0);
             setWindowCat(ev.payload.active_window_category ?? null);
             setWindowTitle(ev.payload.active_window_title ?? null);
+          })
+        );
+        unsubs.push(
+          await listen<{ line: string }>("clipboard-tease", (ev) => {
+            soundRef.current?.playYandereHeartbeat();
+            showTempBubble(ev.payload.line);
+          })
+        );
+        unsubs.push(
+          await listen<string>("buff-expired", () => {
+            setActiveBuff(null);
+            setBuffSec(0);
           })
         );
         unsubs.push(
@@ -378,9 +504,45 @@ export const App: React.FC = () => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
 
+  const handleInputChange = (val: string) => {
+    setInput(val);
+    const hasTaboo = TABOO_REGEX.test(val);
+    setLiveTaboo(hasTaboo);
+    const len = Array.from(val.trim()).length;
+    if (len > maxDraftLenRef.current) {
+      maxDraftLenRef.current = len;
+    }
+    if (hasTaboo) {
+      draftHadTabooRef.current = true;
+    }
+    // Deleted-draft snitch: typed >= 4 chars then cleared completely without sending (35s cooldown)
+    if (len === 0 && maxDraftLenRef.current >= 4 && !isFakeBlocked && !sending) {
+      const count = maxDraftLenRef.current;
+      const had = draftHadTabooRef.current;
+      maxDraftLenRef.current = 0;
+      draftHadTabooRef.current = false;
+      const now = Date.now();
+      if (now - lastDraftSnitchRef.current >= 35000 && isTauri) {
+        lastDraftSnitchRef.current = now;
+        soundRef.current?.playYandereHeartbeat();
+        void import("@tauri-apps/api/core").then(({ invoke }) =>
+          invoke<SendReplyPayload>("report_deleted_draft", {
+            charCount: count,
+            hadTaboo: had,
+          })
+            .then((res) => applyReplyPayload(res, true))
+            .catch(() => {})
+        );
+      }
+    }
+  };
+
   const handleSend = async () => {
     const trimmed = input.trim();
     if (!trimmed || sending) return;
+    maxDraftLenRef.current = 0;
+    draftHadTabooRef.current = false;
+    setLiveTaboo(false);
     setInput("");
     setMessages((prev) => [
       ...prev,
@@ -407,30 +569,7 @@ export const App: React.FC = () => {
     }
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const res = await invoke<{
-        reply: string;
-        inner_os: string;
-        mood: string;
-        mood_label: string;
-        hormones: HormoneSnapshot;
-        total_messages: number;
-        unlocked_milestones: number[];
-        milestone_triggered: MilestoneEvent | null;
-        heart_rate_bpm: number;
-        interrogation_left: number;
-        fake_block_remaining_sec: number;
-        interrogation_event: string;
-        total_coax_wins: number;
-        blush_breakthrough: boolean;
-      }>("send_message", { text: trimmed });
-      const nextMood = toMoodKey(res.mood);
-      setHormones({ ...res.hormones, mood: nextMood });
-      setTotalMessages(res.total_messages ?? 0);
-      setUnlockedMilestones(res.unlocked_milestones ?? []);
-      setHeartRate(res.heart_rate_bpm ?? heartRate);
-      setInterrogationLeft(res.interrogation_left ?? 0);
-      setFakeBlockSec(res.fake_block_remaining_sec ?? 0);
-      setTotalCoaxWins(res.total_coax_wins ?? 0);
+      const res = await invoke<SendReplyPayload>("send_message", { text: trimmed });
       if (res.interrogation_event === "started") {
         soundRef.current?.playYandereHeartbeat();
         toast("已进入「吃醋审讯室」", {
@@ -448,34 +587,7 @@ export const App: React.FC = () => {
         soundRef.current?.playChimeHappy();
         toast.success("触发得失效应 · 耳红破防！");
       }
-      setMessages((prev) => {
-        const next: ChatItem[] = [
-          ...prev,
-          {
-            id: `a-${Date.now()}`,
-            role: "assistant",
-            content: res.reply,
-            mood: nextMood,
-            innerOs: res.inner_os || undefined,
-            bpmAtTime: res.heart_rate_bpm,
-            animateReveal: true,
-          },
-        ];
-        if (res.milestone_triggered) {
-          next.push({
-            id: `m-${res.milestone_triggered.count}-${Date.now()}`,
-            role: "assistant",
-            content: res.milestone_triggered.quote,
-            mood: toMoodKey(res.milestone_triggered.mood),
-            innerOs: "这一句，我想对你说很久很久了。",
-            bpmAtTime: res.heart_rate_bpm,
-          });
-        }
-        return next;
-      });
-      if (res.milestone_triggered) {
-        setCinemaEvent(res.milestone_triggered);
-      }
+      applyReplyPayload(res);
     } catch (err) {
       toast.error(`发送失败：${String(err)}`);
     } finally {
@@ -525,44 +637,96 @@ export const App: React.FC = () => {
     }
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const res = await invoke<{
-        reply: string;
-        inner_os: string;
-        mood: string;
-        hormones: HormoneSnapshot;
-        total_messages: number;
-        unlocked_milestones: number[];
-        milestone_triggered: MilestoneEvent | null;
-        heart_rate_bpm: number;
-        interrogation_left: number;
-        fake_block_remaining_sec: number;
-        total_coax_wins: number;
-      }>("beg_forgive");
-      const nextMood = toMoodKey(res.mood);
-      setHormones({ ...res.hormones, mood: nextMood });
-      setHeartRate(res.heart_rate_bpm ?? heartRate);
-      setInterrogationLeft(res.interrogation_left ?? 0);
-      setFakeBlockSec(res.fake_block_remaining_sec ?? 0);
-      setTotalCoaxWins(res.total_coax_wins ?? totalCoaxWins);
-      setTotalMessages(res.total_messages ?? totalMessages);
-      setUnlockedMilestones(res.unlocked_milestones ?? unlockedMilestones);
+      const res = await invoke<SendReplyPayload>("beg_forgive");
       setGhostTyping(false);
-      showTempBubble(res.reply);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `bf-${Date.now()}`,
-          role: "assistant",
-          content: res.reply,
-          mood: nextMood,
-          innerOs: res.inner_os || undefined,
-          bpmAtTime: res.heart_rate_bpm,
-          animateReveal: true,
-        },
-      ]);
-      if (res.milestone_triggered) {
-        setCinemaEvent(res.milestone_triggered);
+      applyReplyPayload(res, true);
+    } catch (err) {
+      toast.error(String(err));
+    }
+  };
+
+  const handleToggleClipboardPeek = async () => {
+    const next = !clipboardPeekEnabled;
+    setClipboardPeekEnabled(next);
+    if (!isTauri) {
+      toast(next ? "已开启剪贴板吃醋吐槽（仅匹配中文短句）" : "已关闭剪贴板吃醋吐槽");
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("set_clipboard_peek", { enabled: next });
+      toast(next ? "已开启剪贴板吃醋吐槽（仅匹配中文短句）" : "已关闭剪贴板吃醋吐槽");
+    } catch (err) {
+      toast.error(String(err));
+    }
+  };
+
+  const handleUseItem = async (item: string) => {
+    setShowToys(false);
+    if (!isTauri) {
+      toast("预览模式：在桌面端可使用完整整活道具箱");
+      return;
+    }
+    try {
+      soundRef.current?.playChimeHappy();
+      const { invoke } = await import("@tauri-apps/api/core");
+      const res = await invoke<SendReplyPayload>("use_item", { item });
+      applyReplyPayload(res, true);
+    } catch (err) {
+      toast.error(String(err));
+    }
+  };
+
+  const handleReleaseCorner = async () => {
+    if (!isTauri) {
+      setActiveBuff(null);
+      setBuffSec(0);
+      return;
+    }
+    try {
+      soundRef.current?.playPetPurr();
+      const { invoke } = await import("@tauri-apps/api/core");
+      const res = await invoke<SendReplyPayload>("release_corner");
+      applyReplyPayload(res, true);
+    } catch (err) {
+      toast.error(String(err));
+    }
+  };
+
+  const handleStareFinish = useCallback(
+    async (won: boolean) => {
+      setStareOpen(false);
+      if (won) {
+        soundRef.current?.playChimeHappy();
+        try {
+          confetti({ particleCount: 32, spread: 64, origin: { y: 0.6 }, colors: ["#f5d08a", "#fb7185"] });
+        } catch {
+          // ignore
+        }
+      } else {
+        soundRef.current?.playYandereHeartbeat();
       }
+      if (!isTauri) return;
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const res = await invoke<SendReplyPayload>("resolve_stare_game", { won });
+        applyReplyPayload(res, true);
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [applyReplyPayload]
+  );
+
+  const handleTriggerNote = async (doodle: boolean) => {
+    setShowToys(false);
+    if (!isTauri) {
+      toast("预览模式：桌面端会在屏幕右上角贴出透明手写便签");
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke(doodle ? "trigger_doodle_now" : "trigger_note_now", doodle ? { kind: null } : {});
     } catch (err) {
       toast.error(String(err));
     }
@@ -612,13 +776,16 @@ export const App: React.FC = () => {
         miniMode ? "mini-mode bg-transparent border-transparent" : "bg-[#0e0918]/94 shadow-[0_24px_60px_rgba(0,0,0,0.72)] backdrop-blur-xl"
       }`}
     >
-      {/* Interrogation Vignette */}
+      {/* Interrogation Vignette & Creeping Ribbons */}
       {!miniMode && isInterrogating && (
         <div
           aria-hidden
           className="interrogation-vignette pointer-events-none absolute inset-0 z-10 rounded-[26px]"
         />
       )}
+      <CreepingRibbons
+        active={!miniMode && (hormones.cortisol >= 72 || activeBuff === "lemon" || isInterrogating)}
+      />
 
       {/* Draggable Titlebar */}
       <header
@@ -630,15 +797,22 @@ export const App: React.FC = () => {
           <span className="shrink-0 text-sm font-bold tracking-wide text-rose-50" title={`六本豆 v${appVersion}`}>六本豆</span>
           {!miniMode && (
             <HeartbeatBar
-              bpm={heartRate}
-              intense={isInterrogating || mood === "yandere" || mood === "shy"}
+              bpm={liveTaboo ? Math.min(148, heartRate + 24) : heartRate}
+              intense={liveTaboo || isInterrogating || mood === "yandere" || mood === "shy" || activeBuff === "lemon"}
             />
           )}
           <span className="truncate rounded-full border border-rose-400/35 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-rose-200">
             {MOOD_LABELS[mood]}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
+          <button
+            onClick={() => setShowToys((v) => !v)}
+            className={`rounded-lg p-1.5 hover:bg-white/10 ${showToys ? "text-rose-300" : "text-zinc-400 hover:text-rose-200"}`}
+            title="整活道具箱（苹果酒 / 酸柠檬 / 退烧贴 / 罚站 / 便签 / 10 秒对视）"
+          >
+            <Gift className="h-3.5 w-3.5" />
+          </button>
           <button
             onClick={() => setShowHormones((v) => !v)}
             className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-amber-200"
@@ -814,7 +988,39 @@ export const App: React.FC = () => {
 
       {/* Pet Stage */}
       <section className="relative z-20 flex shrink-0 flex-col items-center justify-center py-2">
-        <div ref={petHostRef} className="flex h-[176px] w-[200px] items-center justify-center" />
+        {!miniMode && activeBuff && BUFF_META[activeBuff] && buffSec > 0 && (
+          <div
+            className={`mb-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[9.5px] font-medium ${BUFF_META[activeBuff].color}`}
+          >
+            <span>{BUFF_META[activeBuff].label}</span>
+            <span className="tabular-nums opacity-80">{formatCountdown(buffSec)}</span>
+            {activeBuff === "cornered" && (
+              <button
+                type="button"
+                onClick={() => void handleReleaseCorner()}
+                className="ml-0.5 rounded-full bg-white/15 px-1.5 text-[9px] text-white hover:bg-white/25 cursor-pointer"
+              >
+                放出来
+              </button>
+            )}
+          </div>
+        )}
+        <motion.div
+          animate={
+            activeBuff === "cornered"
+              ? { scale: 0.68, x: 76, scaleX: -0.68 }
+              : { scale: 1, x: 0, scaleX: 1 }
+          }
+          transition={{ type: "spring", stiffness: 180, damping: 18 }}
+          className="relative"
+        >
+          {activeBuff === "fever" && (
+            <div className="pointer-events-none absolute top-6 left-1/2 z-30 -translate-x-1/2 -rotate-6 rounded-sm border border-sky-200/80 bg-sky-300/85 px-2 py-0.5 text-[8px] font-bold text-sky-950 shadow-md">
+              退烧贴
+            </div>
+          )}
+          <div ref={petHostRef} className="flex h-[176px] w-[200px] items-center justify-center" />
+        </motion.div>
         {!miniMode && (
           <div className="mt-0.5 flex max-w-full flex-wrap items-center justify-center gap-1.5 px-3 text-[10.5px] text-zinc-400">
             <span>
@@ -839,14 +1045,78 @@ export const App: React.FC = () => {
                   ? "border-rose-400/30 bg-rose-500/10 text-rose-200/90 hover:bg-rose-500/20"
                   : "border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-300"
               }`}
-              title="切换屏幕右侧边缘偷看浮窗"
+              title="切换屏幕右侧边缘偷看与离座便签"
             >
               {fourthWallEnabled ? <Eye className="h-2.5 w-2.5" /> : <EyeOff className="h-2.5 w-2.5" />}
               偷看:{fourthWallEnabled ? "开" : "关"}
             </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleClipboardPeek()}
+              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9.5px] transition cursor-pointer ${
+                clipboardPeekEnabled
+                  ? "border-amber-300/35 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20"
+                  : "border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-300"
+              }`}
+              title="可选剪贴板吃醋（默认关闭；仅本地匹配 2-48 字中文短句，自动过滤密码/链接/Token）"
+            >
+              <Clipboard className="h-2.5 w-2.5" />
+              剪贴板:{clipboardPeekEnabled ? "开" : "关"}
+            </button>
           </div>
         )}
       </section>
+
+      {/* Optional Prop Box (Toys Drawer) */}
+      {!miniMode && showToys && (
+        <div className="relative z-20 mx-3 mb-2 rounded-2xl border border-rose-300/20 bg-white/[0.03] p-2.5">
+          <div className="mb-2 flex items-center justify-between text-[10px] text-rose-200/90">
+            <span className="font-medium">整活道具箱 · 反过来折腾他</span>
+            <span className="text-[9.5px] text-zinc-500">点击即生效</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[
+              { id: "cider", emoji: "🍎", name: "苹果酒", desc: "微醺15m", fn: () => void handleUseItem("cider") },
+              { id: "lemon", emoji: "🍋", name: "酸柠檬", desc: "醋精×3", fn: () => void handleUseItem("lemon") },
+              { id: "fever", emoji: "🩹", name: "退烧贴", desc: "嘴硬生病", fn: () => void handleUseItem("fever") },
+              { id: "corner", emoji: "🧱", name: "罚站", desc: "面壁3m", fn: () => void handleUseItem("corner") },
+              { id: "note", emoji: "📝", name: "便签", desc: "贴条留言", fn: () => void handleTriggerNote(false) },
+              { id: "doodle", emoji: "🎨", name: "小画", desc: "灵魂手绘", fn: () => void handleTriggerNote(true) },
+              {
+                id: "stare",
+                emoji: "👁",
+                name: "对视",
+                desc: "10秒赌约",
+                fn: () => {
+                  setShowToys(false);
+                  setStareOpen(true);
+                },
+              },
+              {
+                id: "peek",
+                emoji: "👀",
+                name: "偷看",
+                desc: "边缘探头",
+                fn: () => {
+                  setShowToys(false);
+                  void handleTriggerPeekNow();
+                },
+              },
+            ].map((it) => (
+              <button
+                key={it.id}
+                type="button"
+                onClick={it.fn}
+                className="flex flex-col items-center rounded-xl border border-white/10 bg-white/[0.03] px-1.5 py-1.5 text-center transition hover:border-rose-400/40 hover:bg-rose-500/12 cursor-pointer"
+              >
+                <span className="text-sm leading-none">{it.emoji}</span>
+                <span className="mt-1 text-[10px] font-medium text-rose-100">{it.name}</span>
+                <span className="text-[8.5px] text-zinc-400">{it.desc}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Optional 7-Hormone Panel */}
       {!miniMode && showHormones && (
@@ -926,27 +1196,41 @@ export const App: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2 rounded-2xl border border-white/15 bg-black/35 px-3 py-1.5 focus-within:border-rose-400/55">
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSend();
-                    }
-                  }}
-                  placeholder="和六本豆说点什么…（长按回复可偷看内心 OS）"
-                  className="flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-                />
-                <button
-                  onClick={() => void handleSend()}
-                  disabled={sending || !input.trim()}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow transition hover:brightness-110 disabled:opacity-40"
-                  title="发送"
+              <div>
+                {truthSerum > 0 && (
+                  <div className="mb-1.5 flex items-center justify-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-300/12 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
+                    <Sparkles className="h-3 w-3 animate-pulse" />
+                    <span>真话契约生效中 · 下一句他绝不嘴硬</span>
+                  </div>
+                )}
+                <div
+                  className={`flex items-center gap-2 rounded-2xl border px-3 py-1.5 transition-all ${
+                    liveTaboo
+                      ? "border-red-500/80 bg-red-950/35 shadow-[0_0_24px_rgba(225,29,72,0.45)]"
+                      : "border-white/15 bg-black/35 focus-within:border-rose-400/55"
+                  }`}
                 >
-                  <Send className="h-3.5 w-3.5" />
-                </button>
+                  <input
+                    value={input}
+                    onChange={(e) => handleInputChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    }}
+                    placeholder="和六本豆说点什么…（长按回复可偷看内心 OS）"
+                    className="flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                  />
+                  <button
+                    onClick={() => void handleSend()}
+                    disabled={sending || !input.trim()}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow transition hover:brightness-110 disabled:opacity-40"
+                    title="发送"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             )}
           </footer>
@@ -1023,6 +1307,11 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <StareGameOverlay
+        open={stareOpen}
+        onCancel={() => setStareOpen(false)}
+        onFinish={handleStareFinish}
+      />
       <MilestoneCinemaModal event={cinemaEvent} onClose={() => setCinemaEvent(null)} />
     </div>
   );

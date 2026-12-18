@@ -1,12 +1,12 @@
 {
   "repo_notes": [
     {
-      "content": "Liubendou Companion v0.4.0 (AGPL-3.0-only, 9,646 LOC) is a local-first Windows Tauri 2 + React 19 AI desktop companion with a right-edge peeking overlay, 5-minute fake-block easter egg, live ECG heartbeat bar, local foreground window awareness, resumable Win32 GGUF downloader, password-free NSIS installer, and milestone cinema. Additional features are planned incrementally across v0.5.0–v0.9.x."
+      "content": "Liubendou Companion v0.5.0 (AGPL-3.0-only, 10,709 LOC) is a local-first Windows Tauri 2 + React 19 AI desktop companion with sticky-note & doodle overlays, 10 s stare contract, creeping ribbons, interactive prop box, deleted-draft & opt-in clipboard reactions, right-edge peeking overlay, 5-minute fake-block easter egg, live ECG heartbeat bar, local foreground window awareness, resumable Win32 GGUF downloader, password-free NSIS installer, and milestone cinema. Additional features are planned incrementally across v0.6.0–v0.9.x."
     }
   ],
   "pages": [
-    { "title": "Overview & Quickstart", "purpose": "How to clone, verify with liubendou_cli.py, add a 4B GGUF or Ollama URL, and run v0.4.0." },
-    { "title": "Core Architecture", "purpose": "Dual-window Tauri 2 shell (main + peek), 14 IPC commands, sidecar.rs, emotion.rs, HeartbeatBar, PeekOverlay, window_watch.rs, memory.rs milestones, and MilestoneCinemaModal." },
+    { "title": "Overview & Quickstart", "purpose": "How to clone, verify with liubendou_cli.py, add a 4B GGUF or Ollama URL, and run v0.5.0." },
+    { "title": "Core Architecture", "purpose": "Multi-window Tauri 2 shell (main + peek + note), 23 IPC commands, sidecar.rs, emotion.rs, HeartbeatBar, PeekOverlay, StickyNoteOverlay, StareGameOverlay, CreepingRibbons, window_watch.rs, memory.rs milestones, and MilestoneCinemaModal." },
     { "title": "Windows Installer & Downloader", "purpose": "Password-free NSIS script and native Win32/WinHTTP resumable GGUF downloader (installer/)." },
     { "title": "Pluggable Pet Renderer", "purpose": "MaltesePetRenderer, 6-mood manifest.json schema, accessories, and custom pet packs." }
   ]

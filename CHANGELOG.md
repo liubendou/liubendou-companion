@@ -2,6 +2,16 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.5.0] — 2026-12-18 (Interactive Pranks, Prop Box & Living Overlays)
+
+### Added
+- **Handwritten & doodle sticky-note overlay window** (`src/components/StickyNoteOverlay.tsx`, `src/main.tsx`, `src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs`): dedicated `276×244` frameless transparent `note` window (`index.html?mode=note`, `3` window modes total) with wax-seal drag handle, tear-off animation, 3 doodle templates (`doodle_heart`, `doodle_news`, `doodle_deed`), AFK return notes (`>= 12 min` idle), and 1-click preview buttons in the prop box.
+- **10-second stare contract mini-game** (`src/components/StareGameOverlay.tsx`): hold cursor focus on the sprite for 10 s against gentle drift to win 1 round of Truth Serum (`真话契约`), or lose and receive a 3-minute `stamp_penalty` that rejects perfunctory replies (`嗯/哦/好/...`).
+- **Creeping crimson ribbons** (`src/components/CreepingRibbons.tsx`): non-blocking 4-corner SVG ribbons that creep in when cortisol `>= 72`, `lemon` overload is active, or interrogation is underway.
+- **Interactive prop box (`showToys`) & buff system**: 4 timed props (`cider` 15 min tipsy mode + sober-up denial ping, `lemon` 10 min jealousy ×3, `fever` 15 min forehead cooling patch, `corner` 3 min corner timeout with `release_corner`), live countdown pill, and 9 new IPC commands (`set_clipboard_peek`, `use_item`, `release_corner`, `resolve_stare_game`, `report_deleted_draft`, `trigger_note_now`, `trigger_doodle_now`, `get_active_note`, `tear_sticky_note` — 23 IPC commands total).
+- **Deleted-draft snitching & live taboo pulse**: typing sensitive words lights the input bar crimson and spikes `HeartbeatBar` by `+24` bpm; typing `>= 4` chars and deleting everything without sending triggers `report_deleted_draft` (35 s cooldown).
+- **Opt-in local clipboard teasing** (`剪贴板:开/关`, **disabled by default**): when explicitly enabled, checks Windows clipboard sequence changes every 10 s in memory, matches only 2–48 char Chinese snippets while filtering out URLs, tokens, paths, passwords, and 6+ digit numbers (50 s cooldown), and emits `clipboard-tease` or an edge peek.
+
 ## [0.4.0] — 2026-12-18 (Edge-Peeking Overlay & Fake-Block Easter Egg)
 
 ### Added
