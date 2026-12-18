@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Liubendou Companion (六本豆)",
-  "description": "Local-first Windows AI desktop companion (v0.3.0, 9,065 LOC) written in Rust (Tauri 2) and TypeScript (React 19) using llama.cpp for offline 4B GGUF inference, featuring a 6-mood Maltese sprite, 6 accessories, 7-hormone state machine, live ECG heartbeat bar, local foreground window awareness, cold-war & coaxing dynamics, <os> inner monologue, milestone cinema, and an optional password-free NSIS installer with a resumable Win32 GGUF downloader.",
+  "description": "Local-first Windows AI desktop companion (v0.4.0, 9,646 LOC) written in Rust (Tauri 2) and TypeScript (React 19) using llama.cpp for offline 4B GGUF inference, featuring a 6-mood Maltese sprite, 6 accessories, 7-hormone state machine, live ECG heartbeat bar, local foreground window awareness, right-edge peeking overlay, fake-block & coaxing dynamics, <os> inner monologue, milestone cinema, and an optional password-free NSIS installer with a resumable Win32 GGUF downloader.",
   "folders": ["docs", "benchmarks", "skills", "installer"],
   "excludeFolders": [".github", "dist", "node_modules", "assets", "src-tauri/target", "release-out"],
   "excludeFiles": ["CHANGELOG.md", "package-lock.json", "Cargo.lock"],

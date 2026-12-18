@@ -12,7 +12,7 @@ Unicode true
 
 !define APP_NAME "六本豆"
 !define APP_EN "Liubendou"
-!define APP_VERSION "0.3.0"
+!define APP_VERSION "0.4.0"
 !define APP_EXE "六本豆.exe"
 !define MODEL_FILE "liubendou-4b-q4_k_m.gguf"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_EN}"
@@ -44,12 +44,12 @@ SetCompressor /SOLID lzma
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-VIProductVersion "0.3.0.0"
+VIProductVersion "0.4.0.0"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileDescription" "${APP_NAME} 安装程序"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "CompanyName" "Liubendou"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "Copyright (C) 2026 Liubendou"
-VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "0.3.0.0"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "0.4.0.0"
 
 Function .onInit
   ${IfNot} ${RunningX64}

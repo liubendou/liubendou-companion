@@ -2,6 +2,14 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.4.0] — 2026-12-18 (Edge-Peeking Overlay & Fake-Block Easter Egg)
+
+### Added
+- **Edge-peeking transparent overlay window** (`src/components/PeekOverlay.tsx`, `src/main.tsx`, `src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs`): dedicated `276×156` frameless transparent `peek` window (`index.html?mode=peek`) that slides out from the right screen edge when `main` is unfocused or minimized to tray (6-minute cooldown, user active at PC). Hovering the sprite triggers a shy dodge + `proactive-ping` confession; clicking opens `main`; ignoring auto-hides after 11 s.
+- **Fourth-wall controls & IPC commands** (`src-tauri/src/lib.rs`, `src/App.tsx`): added `set_fourth_wall`, `trigger_peek_now`, `get_pending_peek`, `dismiss_peek`, and `beg_forgive` (14 IPC commands total), a quick `偷看:开/关` toggle pill beneath the pet stage, and a 1-click "试探一次" preview trigger inside Settings.
+- **5-minute fake-block easter egg & ghost typing** (`src-tauri/src/lib.rs`, `src/App.tsx`): failing all 3 rounds of jealous interrogation now triggers a playful 5-minute fake-block bar (`04:59` countdown) with periodic "正在输入又停住了…" ghost-typing peeks and a "轻轻拉衣角" (`beg_forgive`) escape hatch that immediately melts the block into a shy reaction.
+- **Reproducible metrics**: `benchmarks/measure_repo.py` now reports `window_modes: 2` (`main` + `peek`).
+
 ## [0.3.0] — 2026-12-18 (Live Heartbeat & Window Awareness)
 
 ### Added

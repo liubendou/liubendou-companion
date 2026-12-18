@@ -70,7 +70,7 @@ def measure() -> dict:
             "installer_c": {"files": c_files, "lines": c_lines},
             "total_lines": rs_lines + ts_lines + css_lines + py_lines + c_lines,
         },
-        "window_modes": 1,
+        "window_modes": 2,
         "pet_moods": 6,
         "pet_accessories": 6,
         "hormone_variables": 7,

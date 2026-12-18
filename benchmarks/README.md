@@ -1,4 +1,4 @@
-# Benchmarks & Reproducible Measurements (`v0.3.0`)
+# Benchmarks & Reproducible Measurements (`v0.4.0`)
 
 Every quantitative figure in `README.md` is produced directly by running:
 
@@ -8,22 +8,23 @@ npm run build
 python3 benchmarks/measure_repo.py --json --yes
 ```
 
-## Snapshot (`v0.3.0`, `2026-12-18`, Linux x64, Node v22, Vite 6.4.6)
+## Snapshot (`v0.4.0`, `2026-12-18`, Linux x64, Node v22, Vite 6.4.6)
 
-- **Frontend build (`tsc && vite build`)**: `2.98 s` total (`vite build`: `1.67 s`)
-- **Windows cross-compile check (`cargo check --target x86_64-pc-windows-gnu --release --offline --locked`)**: `18.81 s`, 0 errors, 0 warnings
+- **Frontend build (`tsc && vite build`)**: `7.49 s` total (`vite build`: `2.08 s`)
+- **Windows cross-compile check (`cargo check --target x86_64-pc-windows-gnu --release --offline --locked`)**: `3.49 s`, 0 errors, 0 warnings
 - **Native Win32 downloader (`x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -municode -mwindows -s`)**: `ModelDownloader.exe` = `200,192` bytes (`195.5 KB`), 0 warnings
-- **NSIS dry-pack (`makensis -V2 installer/liubendou-setup-official.nsi`)**: `Liubendou-Setup-0.3.0.exe`, 0 errors
-- **Source footprint (`9,065` lines total)**:
-  - Rust (`src-tauri/src/*.rs`): `5,126` lines (8 files)
-  - TypeScript / React (`src/**/*.ts*`): `2,983` lines (12 files)
+- **NSIS dry-pack (`makensis -V2 installer/liubendou-setup-official.nsi`)**: `Liubendou-Setup-0.4.0.exe`, 0 errors
+- **Window modes**: `2` (`main` + transparent `peek` overlay)
+- **Source footprint (`9,646` lines total)**:
+  - Rust (`src-tauri/src/*.rs`): `5,382` lines (8 files)
+  - TypeScript / React (`src/**/*.ts*`): `3,308` lines (13 files)
   - CSS (`src/**/*.css`): `435` lines (2 files)
   - Installer C (`installer/*.c`): `521` lines (1 file)
 - **Frontend bundles (Vite gzip / raw, SI kB)**:
-  - `index.js`: `108.37 kB` / `341.01 kB`
+  - `index.js`: `110.56 kB` / `348.68 kB`
   - `vendor-fx.js`: `45.99 kB` / `129.40 kB` (includes `gsap`, `canvas-confetti`, and `sonner`)
   - `vendor-motion.js`: `32.12 kB` / `97.15 kB`
-  - `index.css`: `8.81 kB` / `48.54 kB`
+  - `index.css`: `9.15 kB` / `51.00 kB`
   - `window.js`: `3.60 kB` / `14.61 kB`
   - `core.js`: `1.11 kB` / `2.70 kB`
   - `event.js`: `0.69 kB` / `1.44 kB`
@@ -32,5 +33,6 @@ python3 benchmarks/measure_repo.py --json --yes
 
 ## Prior Snapshots
 
+- **`v0.3.0` (`2026-12-18`)**: `9,065` lines (`5,126` Rust / `2,983` TS+TSX / `435` CSS / `521` Installer C); `index.js` `108.37 kB` gzip, `index.css` `8.81 kB` gzip.
 - **`v0.2.0` (`2026-12-17`)**: `8,645` lines (`4,964` Rust / `2,725` TS+TSX / `435` CSS / `521` Installer C); `index.js` `106.17 kB` gzip, `index.css` `8.31 kB` gzip.
 - **`v0.1.0` (`2026-12-17`)**: `7,817` lines (`4,954` Rust / `2,428` TS+TSX / `435` CSS); `index.js` `103.77 kB` gzip, `index.css` `7.33 kB` gzip.
