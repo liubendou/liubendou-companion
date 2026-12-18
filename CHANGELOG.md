@@ -2,6 +2,13 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.6.0] — 2026-12-18 (36-Stage Secret Exchange & Deep Memory Vault)
+
+### Added
+- **36-stage secret exchange (`src-tauri/src/secrets_36.rs`, `SecretExchangeModal.tsx`)**: progressive 3-tier late-night secret exchange unlocking permanent `trust_base` & intimacy growth (`get_secret_exchange`, `submit_secret_answer`).
+- **Secret Vault Drawer (`SecretVaultDrawer.tsx`, `src/components/ui/*`)**: unified 5-tab drawer for LLM-generated secret diaries (`get_diaries`, `generate_today_diary`, `record_diary_peek` bust mechanic), intercepted secrets (`get_secrets`), custom slang / idiolect book (`get_idiolect`, `add_idiolect`, `delete_idiolect`, `set_user_nickname`), highlight jar & reminders (`get_highlights`, `draw_random_highlight`, `get_reminders`, `add_reminder`, `complete_reminder`), and milestone replay.
+- **Desk-lamp rain co-presence mode (`CoPresenceOverlay.tsx`)**: focused quiet-study / work timer with ambient rain sound (`start_co_presence`, `finish_co_presence`) that logs completed wins into the highlight jar.
+
 ## [0.5.0] — 2026-12-18 (Interactive Pranks, Prop Box & Living Overlays)
 
 ### Added

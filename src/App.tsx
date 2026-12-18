@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ChatBubble, type ChatItem } from "./components/ChatBubble";
+import { CoPresenceOverlay } from "./components/CoPresenceOverlay";
 import { CreepingRibbons } from "./components/CreepingRibbons";
 import { HeartbeatBar } from "./components/HeartbeatBar";
 import {
@@ -29,6 +30,16 @@ import {
   MilestoneCinemaModal,
   type MilestoneEvent,
 } from "./components/MilestoneCinemaModal";
+import { SecretExchangeModal } from "./components/SecretExchangeModal";
+import {
+  SecretVaultDrawer,
+  type DiaryEntryItem,
+  type HighlightItem,
+  type IdiolectItem,
+  type InterceptedSecretItem,
+  type ReminderItem,
+  type VaultTab,
+} from "./components/SecretVaultDrawer";
 import { StareGameOverlay } from "./components/StareGameOverlay";
 import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
 import { ACCESSORY_LIST, type AccessoryId } from "./pet/accessories";
@@ -150,7 +161,7 @@ function formatCountdown(sec: number): string {
 }
 
 export const App: React.FC = () => {
-  const [appVersion, setAppVersion] = useState("0.5.0");
+  const [appVersion, setAppVersion] = useState("0.6.0");
   const [hormones, setHormones] = useState<HormoneSnapshot>(DEFAULT_HORMONES);
   const [messages, setMessages] = useState<ChatItem[]>([
     {
@@ -180,6 +191,18 @@ export const App: React.FC = () => {
   const [showWardrobe, setShowWardrobe] = useState(false);
   const [showToys, setShowToys] = useState(false);
   const [showMilestones, setShowMilestones] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [vaultTab, setVaultTab] = useState<VaultTab>("diary");
+  const [secretExchangeOpen, setSecretExchangeOpen] = useState(false);
+  const [coPresenceOpen, setCoPresenceOpen] = useState(false);
+  const [secrets, setSecrets] = useState<InterceptedSecretItem[]>([]);
+  const [diaries, setDiaries] = useState<DiaryEntryItem[]>([]);
+  const [diaryLoading, setDiaryLoading] = useState(false);
+  const [bustedDiary, setBustedDiary] = useState(false);
+  const [userNickname, setUserNickname] = useState("");
+  const [idiolect, setIdiolect] = useState<IdiolectItem[]>([]);
+  const [highlights, setHighlights] = useState<HighlightItem[]>([]);
+  const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [stareOpen, setStareOpen] = useState(false);
   const [totalMessages, setTotalMessages] = useState(1);
@@ -388,7 +411,7 @@ export const App: React.FC = () => {
           active_window_category: string | null;
           active_window_title: string | null;
         }>("bootstrap_state");
-        setAppVersion(data.app_version || "0.5.0");
+        setAppVersion(data.app_version || "0.6.0");
         setHormones({ ...data.hormones, mood: toMoodKey(data.hormones.mood) });
         setEngine(data.engine);
         setLlmCfg(data.llm_cfg);
@@ -732,6 +755,62 @@ export const App: React.FC = () => {
     }
   };
 
+  const openVault = async (tab: VaultTab = "diary") => {
+    setVaultTab(tab);
+    setVaultOpen(true);
+    setShowMilestones(false);
+    if (!isTauri) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const [s, d, idio, hl, rem] = await Promise.all([
+        invoke<InterceptedSecretItem[]>("get_secrets"),
+        invoke<DiaryEntryItem[]>("get_diaries"),
+        invoke<IdiolectItem[]>("get_idiolect"),
+        invoke<HighlightItem[]>("get_highlights"),
+        invoke<ReminderItem[]>("get_reminders"),
+      ]);
+      setSecrets(s);
+      setDiaries(d);
+      setIdiolect(idio);
+      setHighlights(hl);
+      setReminders(rem);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleGenerateTodayDiary = async (forceRefresh = false): Promise<DiaryEntryItem | null> => {
+    if (!isTauri) return null;
+    setDiaryLoading(true);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const entry = await invoke<DiaryEntryItem>("generate_today_diary", { forceRefresh });
+      const list = await invoke<DiaryEntryItem[]>("get_diaries");
+      setDiaries(list);
+      return entry;
+    } catch (err) {
+      toast.error(String(err));
+      return null;
+    } finally {
+      setDiaryLoading(false);
+    }
+  };
+
+  const handleCoPresenceStart = async (minutes: number, task: string) => {
+    if (!isTauri) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const res = await invoke<SendReplyPayload>("start_co_presence", { minutes, task });
+    applyReplyPayload(res, true);
+  };
+
+  const handleCoPresenceFinish = async (outcome: "win" | "tired" | "cancel") => {
+    setCoPresenceOpen(false);
+    if (!isTauri) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const res = await invoke<SendReplyPayload>("finish_co_presence", { outcome });
+    applyReplyPayload(res, true);
+  };
+
   const handleToggleFourthWall = async () => {
     const next = !fourthWallEnabled;
     setFourthWallEnabled(next);
@@ -858,13 +937,13 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Milestone Progress Strip */}
+      {/* Milestone Progress Strip (click opens Secret Vault Drawer) */}
       {!miniMode && (
         <button
           type="button"
-          onClick={() => setShowMilestones((v) => !v)}
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.015] px-3.5 py-1.5 text-[10px] text-zinc-400 transition hover:bg-white/[0.04] hover:text-rose-200 cursor-pointer"
-          title="查看 / 重温对话里程碑印记"
+          onClick={() => void openVault("milestones")}
+          className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.015] px-3.5 py-1.5 text-[10px] text-zinc-400 transition hover:bg-white/[0.04] hover:text-rose-200 cursor-pointer"
+          title="打开秘密抽屉（日记 / 截获秘密 / 黑话本 / 高光罐子 / 印记）"
         >
           <span className="flex items-center gap-1.5">
             <MessageCircleHeart className="h-3 w-3 text-rose-400" />
@@ -1093,6 +1172,36 @@ export const App: React.FC = () => {
                 },
               },
               {
+                id: "secret36",
+                emoji: "🔑",
+                name: "换秘密",
+                desc: "36阶交底",
+                fn: () => {
+                  setShowToys(false);
+                  setSecretExchangeOpen(true);
+                },
+              },
+              {
+                id: "copresence",
+                emoji: "🌧",
+                name: "伴学",
+                desc: "台灯细雨",
+                fn: () => {
+                  setShowToys(false);
+                  setCoPresenceOpen(true);
+                },
+              },
+              {
+                id: "vault",
+                emoji: "📖",
+                name: "抽屉",
+                desc: "日记/黑话",
+                fn: () => {
+                  setShowToys(false);
+                  void openVault("diary");
+                },
+              },
+              {
                 id: "peek",
                 emoji: "👀",
                 name: "偷看",
@@ -1307,6 +1416,88 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <SecretVaultDrawer
+        open={vaultOpen}
+        tab={vaultTab}
+        onTabChange={setVaultTab}
+        onClose={() => setVaultOpen(false)}
+        totalMessages={totalMessages}
+        unlockedMilestones={unlockedMilestones}
+        onReplayMilestone={(ev) => setCinemaEvent(ev)}
+        secrets={secrets}
+        diaries={diaries}
+        diaryLoading={diaryLoading}
+        onGenerateTodayDiary={handleGenerateTodayDiary}
+        onDiaryOpened={(date) => {
+          if (isTauri) {
+            void import("@tauri-apps/api/core").then(({ invoke }) =>
+              invoke("record_diary_peek", { diaryDate: date, busted: false }).catch(() => {})
+            );
+          }
+        }}
+        onDiaryBust={(date) => {
+          setBustedDiary(true);
+          if (isTauri) {
+            void import("@tauri-apps/api/core").then(({ invoke }) =>
+              invoke<SendReplyPayload | null>("record_diary_peek", { diaryDate: date, busted: true })
+                .then((res) => res && applyReplyPayload(res, true))
+                .catch(() => {})
+            );
+          }
+        }}
+        alreadyBustedThisSession={bustedDiary}
+        userNickname={userNickname}
+        onSaveNickname={(nick) => {
+          setUserNickname(nick);
+          if (isTauri) {
+            void import("@tauri-apps/api/core").then(({ invoke }) =>
+              invoke<string>("set_user_nickname", { nickname: nick }).then(setUserNickname).catch(() => {})
+            );
+          }
+        }}
+        idiolect={idiolect}
+        onAddIdiolect={async (phrase, meaning) => {
+          if (!isTauri) return;
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("add_idiolect", { phrase, meaning });
+          setIdiolect(await invoke<IdiolectItem[]>("get_idiolect"));
+        }}
+        onDeleteIdiolect={async (id) => {
+          if (!isTauri) return;
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("delete_idiolect", { id });
+          setIdiolect(await invoke<IdiolectItem[]>("get_idiolect"));
+        }}
+        highlights={highlights}
+        onDrawHighlight={() => {
+          if (!isTauri) return;
+          void import("@tauri-apps/api/core").then(({ invoke }) =>
+            invoke<HighlightItem | null>("draw_random_highlight")
+              .then((hl) => hl && showTempBubble(`高光回顾：「${hl.content}」`))
+              .catch(() => {})
+          );
+        }}
+        reminders={reminders}
+        onCompleteReminder={async (id) => {
+          if (!isTauri) return;
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("complete_reminder", { id });
+          setReminders(await invoke<ReminderItem[]>("get_reminders"));
+        }}
+      />
+      <SecretExchangeModal
+        open={secretExchangeOpen}
+        onClose={() => setSecretExchangeOpen(false)}
+        onUnlocked={(rec) => {
+          soundRef.current?.playChimeHappy();
+          showTempBubble(`第 ${rec.stage} 阶秘密已交换`);
+        }}
+      />
+      <CoPresenceOverlay
+        open={coPresenceOpen}
+        onStart={(m, t) => void handleCoPresenceStart(m, t)}
+        onFinish={(o) => void handleCoPresenceFinish(o)}
+      />
       <StareGameOverlay
         open={stareOpen}
         onCancel={() => setStareOpen(false)}

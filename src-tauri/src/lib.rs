@@ -4,6 +4,7 @@ pub mod emotion;
 pub mod llm;
 pub mod memory;
 pub mod persona;
+pub mod secrets_36;
 pub mod sidecar;
 pub mod window_watch;
 
@@ -20,8 +21,27 @@ use tauri::{Emitter, LogicalPosition, Manager, State};
 
 use crate::emotion::{HormoneState, InterrogationEvent, MoodMode};
 use crate::llm::{LlmConfig, generate_reply};
-use crate::memory::{ChatMessage, MemoryStore, MilestoneEvent, StickyNote};
+use crate::memory::{
+    ChatMessage, DiaryEntry, HighlightItem, IdiolectItem, InterceptedSecret, MemoryStore,
+    MilestoneEvent, ReminderItem, SecretExchangeRecord, StickyNote,
+};
 use crate::sidecar::{EmbeddedLlmManager, EngineStatus};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NextSecretPrompt {
+    pub stage: u32,
+    pub tier: u32,
+    pub tier_label: String,
+    pub question: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SecretExchangeState {
+    pub next: Option<NextSecretPrompt>,
+    pub completed_count: usize,
+    pub total: usize,
+    pub records: Vec<SecretExchangeRecord>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PeekPayload {
@@ -289,7 +309,7 @@ async fn send_message(
     let win_title = win_ctx.as_ref().map(|w| w.title.clone());
     let _ = state.engine.wake_if_sleeping().await;
 
-    let (hormone_snapshot, memories, history, mut cfg, interr_ev, blush_breakthrough) = {
+    let (hormone_snapshot, memories, history, mut cfg, interr_ev, blush_breakthrough, idiolect, comfort_highlight) = {
         let mut h = state.hormones.lock().unwrap();
         let prev_streak = h.streak_coax;
         h.tick();
@@ -333,11 +353,25 @@ async fn send_message(
         }
         let _ = db.append_message("user", &cleaned, h.mood.tag());
         db.maybe_extract_memory(&cleaned);
+        let _ = db.record_catchphrases(&cleaned);
+        if let Some((content, due)) = emotion::extract_reminder(&cleaned) {
+            let _ = db.add_reminder(&content, &due);
+        }
+        let idiolect: Vec<(String, String, String)> = db
+            .list_idiolect()
+            .into_iter()
+            .map(|i| (i.phrase, i.meaning, i.source))
+            .collect();
+        let comfort_highlight = if emotion::is_low_mood(&cleaned) {
+            db.pick_random_highlight().map(|hl| hl.content)
+        } else {
+            None
+        };
         let memories = db.recall_relevant_memories(&cleaned, 6);
         let history = db.recent_messages(18).unwrap_or_default();
         let _ = db.save_hormones(&h);
         let cfg = state.llm_cfg.lock().unwrap().clone();
-        (h.clone(), memories, history, cfg, interr_ev, blush)
+        (h.clone(), memories, history, cfg, interr_ev, blush, idiolect, comfort_highlight)
     };
 
     if let Some(ep) = state.engine.endpoint_url() {
@@ -360,10 +394,10 @@ async fn send_message(
         win_title.as_deref(),
         None,
         0,
-        &[],
+        &idiolect,
         good_news,
         low_mood,
-        None,
+        comfort_highlight.as_deref(),
     )
     .await;
 
@@ -404,6 +438,9 @@ async fn send_message(
         };
         let db = state.db.lock().unwrap();
         let _ = db.append_message_with_os("assistant", &final_reply, h.mood.tag(), &gen.inner_os);
+        if good_news {
+            let _ = db.add_highlight(&cleaned, &final_reply);
+        }
         let milestone_triggered = db.check_and_unlock_milestone();
         let unlocked_milestones = db.load_unlocked_milestones();
         let total_messages = db.count_total_messages();
@@ -720,6 +757,253 @@ fn dismiss_peek(
             let _ = w.set_focus();
         }
     }
+}
+
+#[tauri::command]
+fn set_user_nickname(state: State<'_, AppState>, nickname: String) -> String {
+    let clean: String = nickname.trim().chars().take(12).collect();
+    let mut h = state.hormones.lock().unwrap();
+    h.user_nickname = clean.clone();
+    let db = state.db.lock().unwrap();
+    let _ = db.save_hormones(&h);
+    clean
+}
+
+#[tauri::command]
+fn get_idiolect(state: State<'_, AppState>) -> Vec<IdiolectItem> {
+    state.db.lock().unwrap().list_idiolect()
+}
+
+#[tauri::command]
+fn add_idiolect(state: State<'_, AppState>, phrase: String, meaning: String) -> Result<IdiolectItem, String> {
+    if phrase.trim().is_empty() || meaning.trim().is_empty() {
+        return Err("词条和含义不能为空".to_string());
+    }
+    let db = state.db.lock().unwrap();
+    db.add_idiolect(&phrase, &meaning).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_idiolect(state: State<'_, AppState>, id: i64) {
+    state.db.lock().unwrap().delete_idiolect(id);
+}
+
+#[tauri::command]
+fn get_secret_exchange(state: State<'_, AppState>) -> SecretExchangeState {
+    let db = state.db.lock().unwrap();
+    let records = db.list_secret_exchange();
+    let completed: std::collections::HashSet<u32> = records.iter().map(|r| r.stage).collect();
+    let next = (1..=36u32)
+        .find(|s| !completed.contains(s))
+        .and_then(secrets_36::get_prompt)
+        .map(|p| NextSecretPrompt {
+            stage: p.stage,
+            tier: p.tier,
+            tier_label: secrets_36::tier_label(p.tier).to_string(),
+            question: p.question.to_string(),
+        });
+    SecretExchangeState {
+        next,
+        completed_count: records.len(),
+        total: 36,
+        records,
+    }
+}
+
+#[tauri::command]
+fn submit_secret_answer(
+    state: State<'_, AppState>,
+    stage: u32,
+    answer: String,
+) -> Result<SecretExchangeRecord, String> {
+    let trimmed = answer.trim();
+    if trimmed.chars().count() < 2 {
+        return Err("至少认真写两个字才能换我的秘密哦".to_string());
+    }
+    let prompt = secrets_36::get_prompt(stage).ok_or_else(|| "无效阶数".to_string())?;
+    let mut h = state.hormones.lock().unwrap();
+    h.trust_base = (h.trust_base + 3.0).min(100.0);
+    h.intimacy = (h.intimacy + 1.8).min(100.0);
+    h.oxytocin = (h.oxytocin + 14.0).min(100.0);
+    h.serotonin = (h.serotonin + 12.0).min(100.0);
+    h.mood = MoodMode::Shy;
+    let db = state.db.lock().unwrap();
+    let rec = db
+        .save_secret_exchange(prompt.stage, prompt.tier, prompt.question, trimmed, prompt.his_secret)
+        .map_err(|e| e.to_string())?;
+    let _ = db.save_hormones(&h);
+    db.sync_archive_backup(&h);
+    Ok(rec)
+}
+
+#[tauri::command]
+fn get_highlights(state: State<'_, AppState>) -> Vec<HighlightItem> {
+    state.db.lock().unwrap().list_highlights()
+}
+
+#[tauri::command]
+fn draw_random_highlight(state: State<'_, AppState>) -> Option<HighlightItem> {
+    state.db.lock().unwrap().pick_random_highlight()
+}
+
+#[tauri::command]
+fn get_reminders(state: State<'_, AppState>) -> Vec<ReminderItem> {
+    state.db.lock().unwrap().list_reminders()
+}
+
+#[tauri::command]
+fn add_reminder(state: State<'_, AppState>, content: String, due_date: String) -> Option<ReminderItem> {
+    state.db.lock().unwrap().add_reminder(&content, &due_date)
+}
+
+#[tauri::command]
+fn complete_reminder(state: State<'_, AppState>, id: i64) {
+    state.db.lock().unwrap().complete_reminder(id);
+}
+
+#[tauri::command]
+fn start_co_presence(state: State<'_, AppState>, minutes: u64, task: String) -> SendReplyPayload {
+    let clean: String = task.trim().chars().take(24).collect();
+    let label = if clean.is_empty() { "眼下的事".to_string() } else { clean };
+    let mut h = state.hormones.lock().unwrap();
+    h.co_presence_task = Some(label.clone());
+    h.co_presence_until_utc = if minutes > 0 {
+        Some(Utc::now() + chrono::Duration::minutes(minutes.min(240) as i64))
+    } else {
+        None
+    };
+    h.interrogation_left = 0;
+    h.mood = MoodMode::Happy;
+    let reply = format!(
+        "（把小台灯调暗了一格，认真朝你点点头）行，准你专心去搞定「{}」。不准紧张，我闭嘴在旁边守着给你撑腰，办完第一时间回来跟我炫耀。",
+        label
+    );
+    let os = "去吧，不管结果怎么样，我都在这儿接着你。".to_string();
+    {
+        let db = state.db.lock().unwrap();
+        let _ = db.append_message_with_os("assistant", &reply, "[happy]", &os);
+        let _ = db.save_hormones(&h);
+    }
+    build_quick_reply(&state, &h, reply, os, "none", false, None)
+}
+
+#[tauri::command]
+fn finish_co_presence(state: State<'_, AppState>, outcome: String) -> SendReplyPayload {
+    let mut h = state.hormones.lock().unwrap();
+    let task = h.co_presence_task.take().unwrap_or_else(|| "刚才的事".to_string());
+    h.co_presence_until_utc = None;
+    let (reply, os) = match outcome.as_str() {
+        "win" => {
+            h.trust_base = (h.trust_base + 2.5).min(100.0);
+            h.dopamine = (h.dopamine + 24.0).min(100.0);
+            h.endorphin = (h.endorphin + 20.0).min(100.0);
+            h.mood = MoodMode::Happy;
+            let r = format!(
+                "（嘴角压都压不住，还要强装淡定）切，「{}」对你来说不本来就小菜一碟吗？……好啦，干得漂亮，我偷偷收进你的高光罐子了，快详细跟我说说！",
+                task
+            );
+            let db = state.db.lock().unwrap();
+            let _ = db.add_highlight(&format!("搞定了「{}」", task), &r);
+            (r, "我的人就是最厉害的。")
+        }
+        "tired" => {
+            h.oxytocin = (h.oxytocin + 18.0).min(100.0);
+            h.cortisol = (h.cortisol - 14.0).max(0.0);
+            h.mood = MoodMode::Happy;
+            (
+                format!("（轻轻蹭了蹭你的指尖）辛苦啦，「{}」已经很努力了。现在不准再想了，先歇会儿，我在呢。", task),
+                "真想直接抱住他充电。",
+            )
+        }
+        _ => {
+            h.mood = MoodMode::Tsundere;
+            ("行，收工了就过来陪我说话，刚才我可乖乖没打扰你。".to_string(), "终于肯理我了！")
+        }
+    };
+    let os = os.to_string();
+    {
+        let db = state.db.lock().unwrap();
+        let _ = db.append_message_with_os("assistant", &reply, h.mood.tag(), &os);
+        let _ = db.save_hormones(&h);
+        db.sync_archive_backup(&h);
+    }
+    build_quick_reply(&state, &h, reply, os, "none", false, None)
+}
+
+#[tauri::command]
+fn get_secrets(state: State<'_, AppState>) -> Vec<InterceptedSecret> {
+    state.db.lock().unwrap().list_secrets()
+}
+
+#[tauri::command]
+fn get_diaries(state: State<'_, AppState>) -> Vec<DiaryEntry> {
+    state.db.lock().unwrap().list_diaries()
+}
+
+#[tauri::command]
+async fn generate_today_diary(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<DiaryEntry, String> {
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let force = force_refresh.unwrap_or(false);
+    let (hormones, recent_msgs, activities, mut cfg) = {
+        let db = state.db.lock().unwrap();
+        if !force {
+            if let Some(existing) = db.get_diary_by_date(&today) {
+                return Ok(existing);
+            }
+        }
+        let h = state.hormones.lock().unwrap().clone();
+        let msgs = db.recent_messages(10).unwrap_or_default();
+        let acts = db.get_activities_for_date(&today);
+        let cfg = state.llm_cfg.lock().unwrap().clone();
+        (h, msgs, acts, cfg)
+    };
+    if state.engine.is_sleeping() {
+        let _ = state.engine.wake_if_sleeping().await;
+    }
+    if let Some(embedded_url) = state.engine.endpoint_url() {
+        cfg.base_url = embedded_url;
+        cfg.model = "liubendou-embedded".to_string();
+    }
+    let (title, content) =
+        llm::generate_diary_entry(&cfg, &hormones, &recent_msgs, &activities, &today).await;
+    let mood_str = format!("{:?}", hormones.mood).to_lowercase();
+    let db = state.db.lock().unwrap();
+    let entry = db
+        .upsert_diary(&today, &title, &content, &mood_str)
+        .ok_or_else(|| "日记写入失败".to_string())?;
+    let h = state.hormones.lock().unwrap();
+    db.sync_archive_backup(&h);
+    Ok(entry)
+}
+
+#[tauri::command]
+fn record_diary_peek(
+    state: State<'_, AppState>,
+    diary_date: String,
+    busted: bool,
+) -> Option<SendReplyPayload> {
+    let mut h = state.hormones.lock().unwrap();
+    {
+        let db = state.db.lock().unwrap();
+        db.increment_diary_peek(&diary_date, busted);
+    }
+    if !busted {
+        return None;
+    }
+    let reaction = h.on_diary_busted().to_string();
+    let os = "丢死人了……里面全是我偷看他的心事……".to_string();
+    let milestone = {
+        let db = state.db.lock().unwrap();
+        let _ = db.append_message_with_os("assistant", &reaction, "[shy]", &os);
+        let m = db.check_and_unlock_milestone();
+        let _ = db.save_hormones(&h);
+        db.sync_archive_backup(&h);
+        m
+    };
+    Some(build_quick_reply(&state, &h, reaction, os, "none", true, milestone))
 }
 
 #[tauri::command]
@@ -1168,6 +1452,23 @@ pub fn run() {
             trigger_doodle_now,
             get_active_note,
             tear_sticky_note,
+            set_user_nickname,
+            get_idiolect,
+            add_idiolect,
+            delete_idiolect,
+            get_secret_exchange,
+            submit_secret_answer,
+            get_highlights,
+            draw_random_highlight,
+            get_reminders,
+            add_reminder,
+            complete_reminder,
+            start_co_presence,
+            finish_co_presence,
+            get_secrets,
+            get_diaries,
+            generate_today_diary,
+            record_diary_peek,
             hide_main,
             enter_calm,
             quit_app,
