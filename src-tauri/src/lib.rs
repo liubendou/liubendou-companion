@@ -16,7 +16,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State};
 
-use crate::emotion::HormoneState;
+use crate::emotion::{HormoneState, InterrogationEvent, MoodMode};
 use crate::llm::{LlmConfig, generate_reply};
 use crate::memory::{ChatMessage, MemoryStore, MilestoneEvent};
 use crate::sidecar::{EmbeddedLlmManager, EngineStatus};
@@ -39,6 +39,11 @@ pub struct BootstrapPayload {
     pub restored_from_archive: bool,
     pub total_messages: u64,
     pub unlocked_milestones: Vec<u64>,
+    pub heart_rate_bpm: u32,
+    pub interrogation_left: u32,
+    pub total_coax_wins: u32,
+    pub active_window_category: Option<String>,
+    pub active_window_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,18 +51,48 @@ pub struct SendReplyPayload {
     pub reply: String,
     pub inner_os: String,
     pub mood: String,
+    pub mood_label: String,
     pub from_llm: bool,
     pub hormones: HormoneState,
     pub total_messages: u64,
     pub unlocked_milestones: Vec<u64>,
     pub milestone_triggered: Option<MilestoneEvent>,
+    pub heart_rate_bpm: u32,
+    pub interrogation_left: u32,
+    pub interrogation_event: String,
+    pub total_coax_wins: u32,
+    pub blush_breakthrough: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TouchPayload {
     pub reaction: String,
+    pub inner_os: String,
     pub mood: String,
     pub hormones: HormoneState,
+    pub heart_rate_bpm: u32,
+    pub interrogation_left: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HormoneTickPayload {
+    pub hormones: HormoneState,
+    pub heart_rate_bpm: u32,
+    pub interrogation_left: u32,
+    pub total_coax_wins: u32,
+    pub active_window_category: Option<String>,
+    pub active_window_title: Option<String>,
+}
+
+fn truncate_title(raw: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = raw.trim().chars().collect();
+    if chars.len() <= max_chars {
+        raw.trim().to_string()
+    } else {
+        let mut s: String = chars[..max_chars.saturating_sub(1)].iter().collect();
+        s.push('…');
+        s
+    }
 }
 
 fn load_llm_cfg(path: &PathBuf) -> LlmConfig {
@@ -77,8 +112,11 @@ fn save_llm_cfg(path: &PathBuf, cfg: &LlmConfig) -> Result<(), String> {
 
 #[tauri::command]
 fn bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
+    let win_ctx = window_watch::get_active_window();
     let mut hormones = state.hormones.lock().unwrap();
     hormones.tick();
+    // Fake-block UI arrives in v0.4.0; keep v0.3.0 unlocked.
+    hormones.fake_block_until_utc = None;
     let db = state.db.lock().unwrap();
     let _ = db.save_hormones(&hormones);
     let messages = db.recent_messages(60).unwrap_or_default();
@@ -86,6 +124,9 @@ fn bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapPayload, Strin
     let unlocked_milestones = db.load_unlocked_milestones();
     let llm_cfg = state.llm_cfg.lock().unwrap().clone();
     let restored_from_archive = hormones.restored_from_archive;
+    let heart_rate_bpm = hormones.heart_rate_bpm();
+    let interrogation_left = hormones.interrogation_left;
+    let total_coax_wins = hormones.total_coax_wins;
 
     Ok(BootstrapPayload {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -96,6 +137,11 @@ fn bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapPayload, Strin
         restored_from_archive,
         total_messages,
         unlocked_milestones,
+        heart_rate_bpm,
+        interrogation_left,
+        total_coax_wins,
+        active_window_category: win_ctx.as_ref().map(|w| w.category.to_string()),
+        active_window_title: win_ctx.as_ref().map(|w| truncate_title(&w.title, 28)),
     })
 }
 
@@ -122,26 +168,49 @@ fn set_llm_config(state: State<'_, AppState>, cfg: LlmConfig) -> Result<LlmConfi
 }
 
 #[tauri::command]
-async fn send_message(state: State<'_, AppState>, text: String) -> Result<SendReplyPayload, String> {
+async fn send_message(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<SendReplyPayload, String> {
     let cleaned = text.trim().to_string();
     if cleaned.is_empty() {
         return Err("消息不能为空".to_string());
     }
 
+    let win_ctx = window_watch::get_active_window();
+    let win_title = win_ctx.as_ref().map(|w| w.title.clone());
     let _ = state.engine.wake_if_sleeping().await;
 
-    let (hormone_snapshot, memories, history, mut cfg) = {
+    let (hormone_snapshot, memories, history, mut cfg, interr_ev, blush_breakthrough) = {
         let mut h = state.hormones.lock().unwrap();
+        let prev_streak = h.streak_coax;
         h.tick();
-        let _ = h.on_user_message(&cleaned);
+        let interr_ev = h.on_user_message(&cleaned);
+        if interr_ev == InterrogationEvent::FailedBlocked {
+            // Fake-block flow arrives in v0.4.0; transition into recoverable cold war here.
+            h.fake_block_until_utc = None;
+            h.cold_war_lock = h.cold_war_lock.max(3);
+            h.mood = MoodMode::Pout;
+        }
+        if let Some(ref w) = win_ctx {
+            if interr_ev == InterrogationEvent::None {
+                h.on_window_activity(w.category);
+            }
+        }
+        let blush = interr_ev == InterrogationEvent::Cleared
+            || (h.mood == MoodMode::Shy && h.streak_coax >= 2 && h.streak_coax > prev_streak);
         let db = state.db.lock().unwrap();
+        if let Some(ref w) = win_title {
+            db.record_activity("window", w);
+        }
         let _ = db.append_message("user", &cleaned, h.mood.tag());
         db.maybe_extract_memory(&cleaned);
         let memories = db.recall_relevant_memories(&cleaned, 6);
         let history = db.recent_messages(18).unwrap_or_default();
         let _ = db.save_hormones(&h);
         let cfg = state.llm_cfg.lock().unwrap().clone();
-        (h.clone(), memories, history, cfg)
+        (h.clone(), memories, history, cfg, interr_ev, blush)
     };
 
     if let Some(ep) = state.engine.endpoint_url() {
@@ -152,31 +221,50 @@ async fn send_message(state: State<'_, AppState>, text: String) -> Result<SendRe
         }
     }
 
+    let good_news = emotion::is_good_news(&cleaned);
+    let low_mood = emotion::is_low_mood(&cleaned);
+
     let gen = generate_reply(
         &cfg,
         &hormone_snapshot,
         &memories,
         &history,
         &cleaned,
-        None,
+        win_title.as_deref(),
         None,
         0,
         &[],
-        false,
-        false,
+        good_news,
+        low_mood,
         None,
     )
     .await;
 
     if gen.needs_cpu_fallback {
-        let _ = state.engine.force_cpu_fallback();
+        let eng = Arc::clone(&state.engine);
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if eng.force_cpu_fallback().await {
+                let _ = app_clone.emit("engine-status", eng.get_status());
+            }
+        });
     }
 
     let (updated_hormones, total_messages, unlocked_milestones, milestone_triggered) = {
         let mut h = state.hormones.lock().unwrap();
-        h.mood = gen.mood;
+        h.mood = if interr_ev == InterrogationEvent::Cleared || blush_breakthrough {
+            MoodMode::Shy
+        } else if interr_ev == InterrogationEvent::FailedBlocked {
+            MoodMode::Pout
+        } else if h.interrogation_left > 0 {
+            MoodMode::Yandere
+        } else if h.cold_war_lock > 0 && gen.mood != MoodMode::Yandere {
+            MoodMode::Pout
+        } else {
+            gen.mood
+        };
         let db = state.db.lock().unwrap();
-        let _ = db.append_message_with_os("assistant", &gen.reply, gen.mood.tag(), &gen.inner_os);
+        let _ = db.append_message_with_os("assistant", &gen.reply, h.mood.tag(), &gen.inner_os);
         let milestone_triggered = db.check_and_unlock_milestone();
         let unlocked_milestones = db.load_unlocked_milestones();
         let total_messages = db.count_total_messages();
@@ -185,15 +273,34 @@ async fn send_message(state: State<'_, AppState>, text: String) -> Result<SendRe
         (h.clone(), total_messages, unlocked_milestones, milestone_triggered)
     };
 
+    let interr_event_str = match interr_ev {
+        InterrogationEvent::None => "none",
+        InterrogationEvent::Started => "started",
+        InterrogationEvent::Cleared => "cleared",
+        InterrogationEvent::FailedBlocked => "cold_war",
+    };
+
+    let mood_str = format!("{:?}", updated_hormones.mood).to_lowercase();
+    let mood_label = updated_hormones.mood.label_zh().to_string();
+    let heart_rate_bpm = updated_hormones.heart_rate_bpm();
+    let interrogation_left = updated_hormones.interrogation_left;
+    let total_coax_wins = updated_hormones.total_coax_wins;
+
     Ok(SendReplyPayload {
         reply: gen.reply,
         inner_os: gen.inner_os,
-        mood: gen.mood.tag().to_string(),
+        mood: mood_str,
+        mood_label,
         from_llm: gen.from_llm,
         hormones: updated_hormones,
         total_messages,
         unlocked_milestones,
         milestone_triggered,
+        heart_rate_bpm,
+        interrogation_left,
+        interrogation_event: interr_event_str.to_string(),
+        total_coax_wins,
+        blush_breakthrough,
     })
 }
 
@@ -201,13 +308,18 @@ async fn send_message(state: State<'_, AppState>, text: String) -> Result<SendRe
 fn touch_pet(state: State<'_, AppState>, part: String) -> TouchPayload {
     let mut h = state.hormones.lock().unwrap();
     h.tick();
-    let (mood_tag, line) = h.on_pet_touch(&part);
+    let (reaction, inner_os) = h.on_pet_touch(&part);
     let db = state.db.lock().unwrap();
     let _ = db.save_hormones(&h);
+    let heart_rate_bpm = h.heart_rate_bpm();
+    let interrogation_left = h.interrogation_left;
     TouchPayload {
-        reaction: line.to_string(),
-        mood: mood_tag.to_string(),
+        reaction: reaction.to_string(),
+        inner_os: inner_os.to_string(),
+        mood: format!("{:?}", h.mood).to_lowercase(),
         hormones: h.clone(),
+        heart_rate_bpm,
+        interrogation_left,
     }
 }
 
@@ -361,20 +473,70 @@ pub fn run() {
                 let _ = app_boot.emit("engine-status", engine_boot.get_status());
             });
 
-            // Periodic hormone tick (every 60s)
+            // Periodic hormone, active-window awareness & proactive-ping tick (every 30s)
             let app_tick = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(60));
+                let mut interval = tokio::time::interval(Duration::from_secs(30));
+                let mut tick_count: u64 = 0;
                 loop {
                     interval.tick().await;
+                    tick_count += 1;
+                    let win = window_watch::get_active_window();
                     let st = app_tick.state::<AppState>();
-                    let snapshot = {
+                    let (tick_payload, ping_msg) = {
                         let mut h = st.hormones.lock().unwrap();
                         h.tick();
-                        let _ = st.db.lock().unwrap().save_hormones(&h);
-                        h.clone()
+                        h.fake_block_until_utc = None;
+                        if let Some(ref w) = win {
+                            h.on_window_activity(w.category);
+                        }
+                        let db = st.db.lock().unwrap();
+                        if let Some(ref w) = win {
+                            db.record_activity("window", &w.title);
+                        }
+                        let ping = h
+                            .try_proactive_ping(win.as_ref().map(|w| w.category), None)
+                            .map(|(msg, os)| {
+                                let _ = db.append_message_with_os("assistant", &msg, h.mood.tag(), os);
+                                (
+                                    msg,
+                                    os.to_string(),
+                                    format!("{:?}", h.mood).to_lowercase(),
+                                    h.clone(),
+                                    h.heart_rate_bpm(),
+                                    h.interrogation_left,
+                                    db.count_total_messages(),
+                                )
+                            });
+                        let _ = db.save_hormones(&h);
+                        if tick_count % 20 == 0 {
+                            db.sync_archive_backup(&h);
+                        }
+                        let payload = HormoneTickPayload {
+                            heart_rate_bpm: h.heart_rate_bpm(),
+                            interrogation_left: h.interrogation_left,
+                            total_coax_wins: h.total_coax_wins,
+                            hormones: h.clone(),
+                            active_window_category: win.as_ref().map(|w| w.category.to_string()),
+                            active_window_title: win.as_ref().map(|w| truncate_title(&w.title, 28)),
+                        };
+                        (payload, ping)
                     };
-                    let _ = app_tick.emit("hormones-updated", snapshot);
+                    let _ = app_tick.emit("hormones-updated", tick_payload);
+                    if let Some((msg, os, mood, h, bpm, interr, total)) = ping_msg {
+                        let _ = app_tick.emit(
+                            "proactive-ping",
+                            serde_json::json!({
+                                "reply": msg,
+                                "inner_os": os,
+                                "mood": mood,
+                                "hormones": h,
+                                "heart_rate_bpm": bpm,
+                                "interrogation_left": interr,
+                                "total_messages": total
+                            }),
+                        );
+                    }
                 }
             });
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Non-interactive developer CLI for Liubendou Companion (六本豆) v0.2.0.
+Non-interactive developer CLI for Liubendou Companion (六本豆) v0.3.0.
 Zero third-party dependencies (Python 3.9+ stdlib only).
 
 Subcommands:
@@ -35,7 +35,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     has_llama = (ROOT / "src-tauri" / "resources" / "bin" / "llama-server.exe").is_file()
     emit({
         "ok": True,
-        "version": "0.2.0",
+        "version": "0.3.0",
         "repo": str(ROOT),
         "tools": tools,
         "optional_installer_tools": installer_tools,
@@ -75,7 +75,7 @@ def cmd_validate_pet(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="liubendou_cli", description="Liubendou Companion CLI (v0.2.0)")
+    parser = argparse.ArgumentParser(prog="liubendou_cli", description="Liubendou Companion CLI (v0.3.0)")
     parser.add_argument("--json", action="store_true", help="Output structured JSON")
     parser.add_argument("-y", "--yes", "--non-interactive", action="store_true", help="Non-interactive mode")
     sub = parser.add_subparsers(dest="cmd", required=True)

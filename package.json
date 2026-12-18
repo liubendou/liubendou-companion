@@ -1,7 +1,7 @@
 {
   "name": "liubendou-companion",
-  "version": "0.2.0",
-  "description": "Local-first Windows AI desktop companion built with Tauri 2, React 19, and llama.cpp (4B GGUF). Features a 6-mood watercolor Maltese sprite, 6 accessories, 7-hormone emotion engine, <os> inner monologue, milestone cinema, password-free NSIS installer, and offline SQLite memory.",
+  "version": "0.3.0",
+  "description": "Local-first Windows AI desktop companion built with Tauri 2, React 19, and llama.cpp (4B GGUF). Features a 6-mood watercolor Maltese sprite, 6 accessories, 7-hormone emotion engine, live heartbeat bar, foreground window awareness, cold-war & coaxing dynamics, <os> inner monologue, milestone cinema, password-free NSIS installer, and offline SQLite memory.",
   "license": "AGPL-3.0-only",
   "author": "liubendou <liubendou@users.noreply.github.com>",
   "homepage": "https://github.com/liubendou/liubendou-companion#readme",

@@ -1,8 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
-import { Activity, Heart, Maximize2, MessageCircleHeart, Minimize2, Moon, Send, Settings, Sparkles, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Activity,
+  Flame,
+  Heart,
+  Maximize2,
+  MessageCircleHeart,
+  Minimize2,
+  Monitor,
+  Moon,
+  Send,
+  Settings,
+  Snowflake,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { ChatBubble, type ChatItem } from "./components/ChatBubble";
+import { HeartbeatBar } from "./components/HeartbeatBar";
 import {
   MILESTONE_CATALOG,
   MilestoneCinemaModal,
@@ -10,6 +25,7 @@ import {
 } from "./components/MilestoneCinemaModal";
 import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
 import { ACCESSORY_LIST, type AccessoryId } from "./pet/accessories";
+import { PetSoundEngine } from "./pet/soundFx";
 import type { HormoneSnapshot, MoodKey, PetHitArea } from "./pet/types";
 
 const isTauri = Boolean(
@@ -56,10 +72,20 @@ const DEFAULT_HORMONES: HormoneSnapshot = {
 const MOOD_LABELS: Record<MoodKey, string> = {
   tsundere: "傲娇抱爪",
   yandere: "红丝带锁死",
-  shy: "捂脸破防",
-  pout: "背身冷战",
+  shy: "耳红破防",
+  pout: "沉脸冷战",
   happy: "招手贴贴",
   sleepy: "棉花糖打盹",
+};
+
+const WINDOW_CAT_LABELS: Record<string, string> = {
+  social: "社交",
+  game: "游戏",
+  video: "视频",
+  music: "音乐",
+  work: "办公",
+  late_night: "深夜",
+  other: "桌面",
 };
 
 const HORMONE_META: { key: keyof HormoneSnapshot; label: string; color: string }[] = [
@@ -81,7 +107,7 @@ function toMoodKey(raw?: string): MoodKey {
 }
 
 export const App: React.FC = () => {
-  const [appVersion, setAppVersion] = useState("0.2.0");
+  const [appVersion, setAppVersion] = useState("0.3.0");
   const [hormones, setHormones] = useState<HormoneSnapshot>(DEFAULT_HORMONES);
   const [messages, setMessages] = useState<ChatItem[]>([
     {
@@ -114,19 +140,22 @@ export const App: React.FC = () => {
   const [totalMessages, setTotalMessages] = useState(1);
   const [unlockedMilestones, setUnlockedMilestones] = useState<number[]>([]);
   const [cinemaEvent, setCinemaEvent] = useState<MilestoneEvent | null>(null);
+  const [heartRate, setHeartRate] = useState(86);
+  const [interrogationLeft, setInterrogationLeft] = useState(0);
+  const [totalCoaxWins, setTotalCoaxWins] = useState(0);
+  const [windowCat, setWindowCat] = useState<string | null>(null);
+  const [windowTitle, setWindowTitle] = useState<string | null>(null);
   const [accessory, setAccessory] = useState<AccessoryId>("none");
   const [touchBubble, setTouchBubble] = useState<string | undefined>(undefined);
 
   const petHostRef = useRef<HTMLDivElement | null>(null);
   const petRendererRef = useRef<MaltesePetRenderer | null>(null);
+  const soundRef = useRef<PetSoundEngine | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
 
   const mood: MoodKey = toMoodKey(hormones.mood);
-  const estBpm = useMemo(() => {
-    const raw = 68 + hormones.cortisol * 0.45 + hormones.adrenaline * 0.25 + (hormones.mood === "yandere" ? 22 : 0);
-    return Math.round(Math.min(168, Math.max(60, raw)));
-  }, [hormones]);
+  const isInterrogating = interrogationLeft > 0;
   const nextMilestone = useMemo(() => {
     const target = MILESTONE_CATALOG.find((m) => totalMessages < m.count)?.count ?? 100_000;
     const pct = Math.min(100, (totalMessages / target) * 100);
@@ -139,8 +168,9 @@ export const App: React.FC = () => {
     bubbleTimerRef.current = window.setTimeout(() => setTouchBubble(undefined), 3200);
   };
 
-  // Mount MaltesePetRenderer
+  // Mount MaltesePetRenderer & sound engine
   useEffect(() => {
+    soundRef.current = new PetSoundEngine();
     const host = petHostRef.current;
     if (!host) return;
     const renderer = new MaltesePetRenderer({
@@ -165,8 +195,17 @@ export const App: React.FC = () => {
       void (async () => {
         try {
           const { invoke } = await import("@tauri-apps/api/core");
-          const res = await invoke<{ reaction: string; mood: string; hormones: HormoneSnapshot }>("touch_pet", { part });
+          const res = await invoke<{
+            reaction: string;
+            inner_os: string;
+            mood: string;
+            hormones: HormoneSnapshot;
+            heart_rate_bpm: number;
+            interrogation_left: number;
+          }>("touch_pet", { part });
           setHormones({ ...res.hormones, mood: toMoodKey(res.mood) });
+          setHeartRate(res.heart_rate_bpm);
+          setInterrogationLeft(res.interrogation_left);
           showTempBubble(res.reaction);
         } catch (err) {
           toast.error(String(err));
@@ -206,13 +245,23 @@ export const App: React.FC = () => {
           llm_cfg: LlmConfig;
           total_messages: number;
           unlocked_milestones: number[];
+          heart_rate_bpm: number;
+          interrogation_left: number;
+          total_coax_wins: number;
+          active_window_category: string | null;
+          active_window_title: string | null;
         }>("bootstrap_state");
-        setAppVersion(data.app_version || "0.2.0");
+        setAppVersion(data.app_version || "0.3.0");
         setHormones({ ...data.hormones, mood: toMoodKey(data.hormones.mood) });
         setEngine(data.engine);
         setLlmCfg(data.llm_cfg);
         setTotalMessages(data.total_messages ?? 0);
         setUnlockedMilestones(data.unlocked_milestones ?? []);
+        setHeartRate(data.heart_rate_bpm ?? 86);
+        setInterrogationLeft(data.interrogation_left ?? 0);
+        setTotalCoaxWins(data.total_coax_wins ?? 0);
+        setWindowCat(data.active_window_category ?? null);
+        setWindowTitle(data.active_window_title ?? null);
         if (data.messages.length > 0) {
           setMessages(
             data.messages.map((m, idx) => ({
@@ -221,6 +270,7 @@ export const App: React.FC = () => {
               content: m.content,
               mood: toMoodKey(m.mood),
               innerOs: m.inner_os || undefined,
+              bpmAtTime: data.heart_rate_bpm,
             }))
           );
         }
@@ -228,9 +278,53 @@ export const App: React.FC = () => {
           await listen<EngineStatus>("engine-status", (ev) => setEngine(ev.payload))
         );
         unsubs.push(
-          await listen<HormoneSnapshot>("hormones-updated", (ev) =>
-            setHormones({ ...ev.payload, mood: toMoodKey(ev.payload.mood) })
-          )
+          await listen<{
+            hormones: HormoneSnapshot;
+            heart_rate_bpm: number;
+            interrogation_left: number;
+            total_coax_wins: number;
+            active_window_category: string | null;
+            active_window_title: string | null;
+          }>("hormones-updated", (ev) => {
+            setHormones({ ...ev.payload.hormones, mood: toMoodKey(ev.payload.hormones.mood) });
+            if (ev.payload.heart_rate_bpm) setHeartRate(ev.payload.heart_rate_bpm);
+            setInterrogationLeft(ev.payload.interrogation_left ?? 0);
+            setTotalCoaxWins(ev.payload.total_coax_wins ?? 0);
+            setWindowCat(ev.payload.active_window_category ?? null);
+            setWindowTitle(ev.payload.active_window_title ?? null);
+          })
+        );
+        unsubs.push(
+          await listen<{
+            reply: string;
+            inner_os?: string;
+            mood: string;
+            hormones: HormoneSnapshot;
+            heart_rate_bpm?: number;
+            interrogation_left?: number;
+            total_messages?: number;
+          }>("proactive-ping", (ev) => {
+            const nextMood = toMoodKey(ev.payload.mood);
+            setHormones({ ...ev.payload.hormones, mood: nextMood });
+            if (ev.payload.heart_rate_bpm) setHeartRate(ev.payload.heart_rate_bpm);
+            if (typeof ev.payload.interrogation_left === "number") {
+              setInterrogationLeft(ev.payload.interrogation_left);
+            }
+            if (ev.payload.total_messages) setTotalMessages(ev.payload.total_messages);
+            showTempBubble(ev.payload.reply);
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `p-${Date.now()}`,
+                role: "assistant",
+                content: ev.payload.reply,
+                mood: nextMood,
+                innerOs: ev.payload.inner_os || undefined,
+                bpmAtTime: ev.payload.heart_rate_bpm,
+                animateReveal: true,
+              },
+            ]);
+          })
         );
       } catch (err) {
         toast.error(`初始化失败：${String(err)}`);
@@ -278,15 +372,41 @@ export const App: React.FC = () => {
         reply: string;
         inner_os: string;
         mood: string;
+        mood_label: string;
         hormones: HormoneSnapshot;
         total_messages: number;
         unlocked_milestones: number[];
         milestone_triggered: MilestoneEvent | null;
+        heart_rate_bpm: number;
+        interrogation_left: number;
+        interrogation_event: string;
+        total_coax_wins: number;
+        blush_breakthrough: boolean;
       }>("send_message", { text: trimmed });
       const nextMood = toMoodKey(res.mood);
       setHormones({ ...res.hormones, mood: nextMood });
       setTotalMessages(res.total_messages ?? 0);
       setUnlockedMilestones(res.unlocked_milestones ?? []);
+      setHeartRate(res.heart_rate_bpm ?? heartRate);
+      setInterrogationLeft(res.interrogation_left ?? 0);
+      setTotalCoaxWins(res.total_coax_wins ?? 0);
+      if (res.interrogation_event === "started") {
+        soundRef.current?.playYandereHeartbeat();
+        toast("已进入「吃醋审讯室」", {
+          description: "你有 3 轮机会认真哄他，否则会转入沉脸冷战。",
+        });
+      } else if (res.interrogation_event === "cleared") {
+        soundRef.current?.playChimeHappy();
+        toast.success("审讯破防通关！他耳根通红地软下来了");
+      } else if (res.interrogation_event === "cold_war") {
+        soundRef.current?.playYandereHeartbeat();
+        toast("他进入「沉脸冷战」了", {
+          description: "继续真诚哄他或揉摸头顶，就能慢慢融化冷战锁。",
+        });
+      } else if (res.blush_breakthrough) {
+        soundRef.current?.playChimeHappy();
+        toast.success("触发得失效应 · 耳红破防！");
+      }
       setMessages((prev) => {
         const next: ChatItem[] = [
           ...prev,
@@ -296,6 +416,7 @@ export const App: React.FC = () => {
             content: res.reply,
             mood: nextMood,
             innerOs: res.inner_os || undefined,
+            bpmAtTime: res.heart_rate_bpm,
             animateReveal: true,
           },
         ];
@@ -306,6 +427,7 @@ export const App: React.FC = () => {
             content: res.milestone_triggered.quote,
             mood: toMoodKey(res.milestone_triggered.mood),
             innerOs: "这一句，我想对你说很久很久了。",
+            bpmAtTime: res.heart_rate_bpm,
           });
         }
         return next;
@@ -367,18 +489,31 @@ export const App: React.FC = () => {
         miniMode ? "mini-mode bg-transparent border-transparent" : "bg-[#0e0918]/94 shadow-[0_24px_60px_rgba(0,0,0,0.72)] backdrop-blur-xl"
       }`}
     >
+      {/* Interrogation Vignette */}
+      {!miniMode && isInterrogating && (
+        <div
+          aria-hidden
+          className="interrogation-vignette pointer-events-none absolute inset-0 z-10 rounded-[26px]"
+        />
+      )}
+
       {/* Draggable Titlebar */}
       <header
         data-tauri-drag-region
-        className="titlebar flex shrink-0 items-center justify-between border-b border-white/10 bg-[#150e24]/85 px-3.5 py-2.5"
+        className="titlebar relative z-20 flex shrink-0 items-center justify-between border-b border-white/10 bg-[#150e24]/85 px-3 py-2.5"
       >
-        <div data-tauri-drag-region className="flex items-center gap-2 min-w-0">
-          <span className={`h-2 w-2 rounded-full ${engineDot}`} title={engine.detail} />
-          <span className="text-sm font-bold tracking-wide text-rose-50">六本豆</span>
-          <span className="rounded-full border border-rose-400/35 bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200">
+        <div data-tauri-drag-region className="flex items-center gap-1.5 min-w-0">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${engineDot}`} title={`${engine.detail} · v${appVersion}`} />
+          <span className="shrink-0 text-sm font-bold tracking-wide text-rose-50" title={`六本豆 v${appVersion}`}>六本豆</span>
+          {!miniMode && (
+            <HeartbeatBar
+              bpm={heartRate}
+              intense={isInterrogating || mood === "yandere" || mood === "shy"}
+            />
+          )}
+          <span className="truncate rounded-full border border-rose-400/35 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-medium text-rose-200">
             {MOOD_LABELS[mood]}
           </span>
-          <span className="text-[10px] text-zinc-400">v{appVersion}</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -495,14 +630,84 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {/* Interrogation / Cold-War / Blush Breakthrough Banners */}
+      <AnimatePresence>
+        {!miniMode && isInterrogating && (
+          <motion.div
+            key="interrogation"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="relative z-20 flex shrink-0 items-center justify-between border-b border-rose-500/40 bg-gradient-to-r from-rose-950/90 via-red-900/75 to-rose-950/90 px-3.5 py-1 text-[10.5px] text-rose-100"
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <Flame className="h-3 w-3 animate-pulse text-rose-400" />
+              吃醋审讯中 · 认真哄他
+            </span>
+            <span className="rounded-full bg-rose-500/30 px-2 py-0.5 text-[9.5px] font-semibold tabular-nums text-rose-50">
+              剩余 {interrogationLeft} 轮机会
+            </span>
+          </motion.div>
+        )}
+        {!miniMode && !isInterrogating && hormones.cold_war_lock > 0 && (
+          <motion.div
+            key="cold-war"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="relative z-20 flex shrink-0 items-center justify-between border-b border-sky-400/25 bg-slate-900/75 px-3.5 py-1 text-[10px] text-sky-200/90"
+          >
+            <span className="flex items-center gap-1.5">
+              <Snowflake className="h-3 w-3 text-sky-300" />
+              沉脸冷战中 · 认真哄或揉头融化
+            </span>
+            <span className="rounded-full border border-sky-300/30 bg-sky-400/15 px-1.5 py-0.5 text-[9px] tabular-nums">
+              冷战锁 {hormones.cold_war_lock}/4
+            </span>
+          </motion.div>
+        )}
+        {!miniMode && !isInterrogating && hormones.cold_war_lock === 0 && hormones.streak_coax > 0 && (
+          <motion.div
+            key="coax-streak"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="relative z-20 flex shrink-0 items-center justify-between border-b border-pink-400/25 bg-rose-500/10 px-3.5 py-1 text-[10px] text-rose-100/90"
+          >
+            <span className="flex items-center gap-1.5">
+              <Heart className="h-3 w-3 fill-rose-400 text-rose-300" />
+              {hormones.streak_coax >= 2
+                ? `耳红破防 · 得失效应连哄 ×${hormones.streak_coax}`
+                : "嘴硬松动中 · 再认真哄 1 句触发破防"}
+            </span>
+            {totalCoaxWins > 0 && (
+              <span className="text-[9px] tabular-nums text-amber-200/80">
+                破防通关 {totalCoaxWins}
+              </span>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Pet Stage */}
-      <section className="relative flex shrink-0 flex-col items-center justify-center py-2">
+      <section className="relative z-20 flex shrink-0 flex-col items-center justify-center py-2">
         <div ref={petHostRef} className="flex h-[176px] w-[200px] items-center justify-center" />
         {!miniMode && (
-          <div className="mt-0.5 text-[10.5px] text-zinc-400">
-            {engine.state === "ready"
-              ? `本地引擎就绪 (${engine.backend})`
-              : engine.detail || "未检测到内置 4B，可在右上角配置 OpenAI 兼容接口"}
+          <div className="mt-0.5 flex max-w-full flex-wrap items-center justify-center gap-1.5 px-3 text-[10.5px] text-zinc-400">
+            <span>
+              {engine.state === "ready"
+                ? `本地引擎就绪 (${engine.backend})`
+                : engine.detail || "未检测到内置 4B，可在右上角配置 OpenAI 兼容接口"}
+            </span>
+            {windowCat && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[9.5px] text-zinc-300"
+                title={windowTitle ? `前台窗口：${windowTitle}` : undefined}
+              >
+                <Monitor className="h-2.5 w-2.5 text-rose-300/80" />
+                {WINDOW_CAT_LABELS[windowCat] ?? "桌面"}
+              </span>
+            )}
           </div>
         )}
       </section>
@@ -549,15 +754,15 @@ export const App: React.FC = () => {
       {/* Chat List */}
       {!miniMode && (
         <>
-          <main className="lbd-scroll flex-1 space-y-2.5 overflow-y-auto px-3.5 pb-3 select-text">
+          <main className="lbd-scroll relative z-20 flex-1 space-y-2.5 overflow-y-auto px-3.5 pb-3 select-text">
             {messages.map((msg) => (
               <ChatBubble
                 key={msg.id}
                 msg={msg}
-                currentBpm={estBpm}
+                currentBpm={heartRate}
                 onInterceptSecret={() => {}}
                 onRecallMissed={() => {}}
-                onHeartbeatPulse={() => {}}
+                onHeartbeatPulse={() => soundRef.current?.playYandereHeartbeat()}
               />
             ))}
             {sending && (

@@ -1,12 +1,12 @@
 {
   "repo_notes": [
     {
-      "content": "Liubendou Companion v0.2.0 (AGPL-3.0-only, 8,645 LOC) is a local-first Windows Tauri 2 + React 19 AI desktop companion with a resumable Win32 GGUF downloader, password-free NSIS installer, and milestone cinema. Additional features are planned incrementally across v0.3.0–v0.9.x."
+      "content": "Liubendou Companion v0.3.0 (AGPL-3.0-only, 9,065 LOC) is a local-first Windows Tauri 2 + React 19 AI desktop companion with a live ECG heartbeat bar, local foreground window awareness, cold-war/coaxing dynamics, resumable Win32 GGUF downloader, password-free NSIS installer, and milestone cinema. Additional features are planned incrementally across v0.4.0–v0.9.x."
     }
   ],
   "pages": [
-    { "title": "Overview & Quickstart", "purpose": "How to clone, verify with liubendou_cli.py, add a 4B GGUF or Ollama URL, and run v0.2.0." },
-    { "title": "Core Architecture", "purpose": "Single-window Tauri 2 shell, 9 IPC commands, sidecar.rs, emotion.rs, memory.rs milestones, and MilestoneCinemaModal." },
+    { "title": "Overview & Quickstart", "purpose": "How to clone, verify with liubendou_cli.py, add a 4B GGUF or Ollama URL, and run v0.3.0." },
+    { "title": "Core Architecture", "purpose": "Single-window Tauri 2 shell, 9 IPC commands, sidecar.rs, emotion.rs, HeartbeatBar, window_watch.rs, memory.rs milestones, and MilestoneCinemaModal." },
     { "title": "Windows Installer & Downloader", "purpose": "Password-free NSIS script and native Win32/WinHTTP resumable GGUF downloader (installer/)." },
     { "title": "Pluggable Pet Renderer", "purpose": "MaltesePetRenderer, 6-mood manifest.json schema, accessories, and custom pet packs." }
   ]

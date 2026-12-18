@@ -2,6 +2,18 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.3.0] — 2026-12-18 (Live Heartbeat & Window Awareness)
+
+### Added
+- **Live ECG heartbeat bar** (`src/components/HeartbeatBar.tsx`, `src/App.tsx`): animated SVG waveform and live BPM readout (`66`–`148` bpm) wired directly to `HormoneState::heart_rate_bpm()` across `bootstrap_state`, `send_message`, `touch_pet`, 30 s `hormones-updated` ticks, and `proactive-ping`. Intensifies in crimson when BPM reaches `115+` or during interrogation / `yandere` / `shy` states.
+- **Per-message BPM & heartbeat SFX**: stamps `bpmAtTime` on assistant messages and connects `ChatBubble`'s hold-to-peek `<os>` callback plus interrogation/breakthrough events to `PetSoundEngine`.
+- **Local foreground window awareness & proactive pings** (`src-tauri/src/lib.rs`, `window_watch.rs`): reads the active Windows foreground window title (`GetForegroundWindow` / `GetWindowTextW`), classifies it locally (`social`, `game`, `video`, `music`, `work`, `late_night`, `other`), displays a subtle category pill beneath the pet stage, feeds active-window context into `generate_reply`, logs activity locally in SQLite, and upgrades the background loop from 60 s to 30 s with context-aware `proactive-ping` messages.
+- **Jealous interrogation, cold-war lock & gain-loss blush dynamics** (`src-tauri/src/lib.rs`, `src/App.tsx`): activates the 3-round interrogation state machine (`started` / `cleared` / `cold_war`) with pulsing `.interrogation-vignette` edge lighting and countdown banner, surfaces cold-war lock (`1–4`) and sincere-coax streak / gain-loss blush breakthrough (`耳红破防`) banners with `total_coax_wins`, and transitions exhausted interrogations into recoverable cold war (holding the 5-minute fake-block flow for `v0.4.0`).
+
+### Fixed
+- Swapped return-value tuple in `touch_pet` (`on_pet_touch` returns `(reaction, inner_os)` rather than `(mood_tag, line)`), restoring proper pet-touch bubbles, mood tags, and live BPM updates.
+- Properly spawned and awaited `EmbeddedLlmManager::force_cpu_fallback()` when `needs_cpu_fallback` triggers in `send_message`, emitting an updated `engine-status` event afterward.
+
 ## [0.2.0] — 2026-12-17 (Installer & Milestone Cinema)
 
 ### Added
