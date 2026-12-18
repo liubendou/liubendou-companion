@@ -1,0 +1,9 @@
+{
+  "name": "六本豆 · 口袋传呼机",
+  "short_name": "六本豆",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0712",
+  "theme_color": "#0d0814",
+  "description": "六本豆端到端加密手机口袋传呼机"
+}

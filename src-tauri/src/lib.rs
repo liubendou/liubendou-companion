@@ -1,14 +1,31 @@
 #![allow(dead_code)]
 
+pub mod crypto;
+pub mod dream;
 pub mod emotion;
 pub mod llm;
 pub mod memory;
+pub mod memory_v7;
 pub mod persona;
+pub mod roamer;
 pub mod secrets_36;
 pub mod sidecar;
+pub mod sync;
+pub mod updater;
+pub mod v7_commands;
 pub mod window_watch;
 
+/// Lightweight stub for v0.7.0 (replaced by full desktop.rs in v0.9.0)
+pub mod desktop {
+    use tauri::AppHandle;
+    pub fn is_boss_hidden() -> bool {
+        false
+    }
+    pub fn notify_background_event(_app: &AppHandle, _icon: &str, _title: &str, _body: &str, _mood: &str) {}
+}
+
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -58,13 +75,37 @@ pub struct FourthWallState {
     pub last_clipboard_seq: u32,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct MediaSnapshot {
+    pub track: Option<String>,
+    pub repeat_count: u32,
+}
+
+#[derive(Default)]
+pub struct MediaTracker {
+    pub track: Option<String>,
+    pub repeat_count: u32,
+}
+
+impl MediaTracker {
+    pub fn snapshot(&self) -> MediaSnapshot {
+        MediaSnapshot {
+            track: self.track.clone(),
+            repeat_count: self.repeat_count,
+        }
+    }
+}
+
 pub struct AppState {
     pub hormones: Mutex<HormoneState>,
     pub llm_cfg: Mutex<LlmConfig>,
     pub db: Mutex<MemoryStore>,
     pub engine: Arc<EmbeddedLlmManager>,
     pub cfg_path: PathBuf,
+    pub media: Mutex<MediaTracker>,
     pub fourth_wall: Mutex<FourthWallState>,
+    pub roamer: Arc<roamer::RoamerController>,
+    pub dream_busy: Arc<AtomicBool>,
 }
 
 fn show_peek_window(app: &tauri::AppHandle, payload: &PeekPayload) {
@@ -1081,14 +1122,20 @@ pub fn run() {
             }
 
             let llm_cfg = load_llm_cfg(&cfg_path);
+            let roamer_ctrl = Arc::new(roamer::RoamerController::new(true));
             app.manage(AppState {
                 hormones: Mutex::new(initial_hormones),
                 llm_cfg: Mutex::new(llm_cfg),
                 db: Mutex::new(store),
                 engine: Arc::clone(&engine),
                 cfg_path,
+                media: Mutex::new(MediaTracker::default()),
                 fourth_wall: Mutex::new(FourthWallState::default()),
+                roamer: Arc::clone(&roamer_ctrl),
+                dream_busy: Arc::new(AtomicBool::new(false)),
             });
+            roamer::spawn_roamer_loop(app.handle().clone(), roamer_ctrl);
+            sync::spawn_relay_poll_loop(app.handle().clone());
 
             // System tray
             let show_item = MenuItem::with_id(app, "show", "唤醒六本豆", true, None::<&str>)?;
@@ -1469,6 +1516,30 @@ pub fn run() {
             get_diaries,
             generate_today_diary,
             record_diary_peek,
+            v7_commands::get_room_summary,
+            v7_commands::list_dreams,
+            v7_commands::mark_dream_read,
+            v7_commands::list_parallel_life,
+            v7_commands::get_constellation_graph,
+            v7_commands::trigger_dream_now,
+            v7_commands::list_time_capsules,
+            v7_commands::create_time_capsule,
+            v7_commands::open_time_capsule,
+            v7_commands::get_roamer_enabled,
+            v7_commands::set_roamer_enabled,
+            v7_commands::roamer_set_drag,
+            v7_commands::roamer_click,
+            v7_commands::roamer_drop_note_now,
+            v7_commands::focus_main_window,
+            v7_commands::get_sync_status,
+            v7_commands::pair_sync_passphrase,
+            v7_commands::unpair_sync,
+            v7_commands::sync_soul_now,
+            v7_commands::set_friend_visit_enabled,
+            v7_commands::send_friend_postcard,
+            v7_commands::list_friend_postcards,
+            v7_commands::mark_postcards_seen,
+            v7_commands::trigger_demo_friend_visit,
             hide_main,
             enter_calm,
             quit_app,

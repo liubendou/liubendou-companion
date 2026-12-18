@@ -5,16 +5,14 @@ import "./index.css";
 import { App } from "./App";
 import { PeekOverlay } from "./components/PeekOverlay";
 import { StickyNoteOverlay } from "./components/StickyNoteOverlay";
+import { RoamerOverlay } from "./components/RoamerOverlay";
 
 const mode = new URLSearchParams(window.location.search).get("mode");
 
 const Root: React.FC = () => {
-  if (mode === "peek") {
-    return <PeekOverlay />;
-  }
-  if (mode === "note") {
-    return <StickyNoteOverlay />;
-  }
+  if (mode === "peek") return <PeekOverlay />;
+  if (mode === "note") return <StickyNoteOverlay />;
+  if (mode === "roamer") return <RoamerOverlay />;
   return (
     <>
       <App />

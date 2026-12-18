@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0814" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>六本豆 · 口袋传呼机</title>
+  <link rel="manifest" href="./manifest.json" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 0%, #23102d, #0b0712 65%); color: #fff1f2; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .wrap { max-width: 480px; margin: 0 auto; height: 100%; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,.08); background: rgba(13,8,20,.78); backdrop-filter: blur(14px); }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: 1px; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; background: #34d399; box-shadow: 0 0 10px #34d399; }
+    .pill { font-size: 11px; color: #fda4af; background: rgba(244,63,94,.14); border: 1px solid rgba(244,63,94,.3); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+    #lockScreen { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 28px 22px; gap: 14px; }
+    .card { border-radius: 20px; border: 1px solid rgba(251,191,36,.22); background: rgba(20,12,30,.9); padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.6); }
+    h1 { margin: 0 0 6px; font-size: 19px; color: #fef3c7; }
+    p.sub { margin: 0 0 16px; font-size: 12.5px; line-height: 1.6; color: #a1a1aa; }
+    input, button { font: inherit; }
+    .inp { width: 100%; border-radius: 14px; border: 1px solid rgba(255,255,255,.15); background: rgba(0,0,0,.38); color: #fff; padding: 12px 14px; font-size: 14px; outline: none; }
+    .inp:focus { border-color: rgba(251,113,133,.7); }
+    .btn { width: 100%; margin-top: 12px; border: 0; border-radius: 14px; background: linear-gradient(135deg, #f43f5e, #ec4899); color: #fff; font-weight: 600; padding: 12px; font-size: 14px; cursor: pointer; }
+    .btn:disabled { opacity: .55; }
+    #chatScreen { flex: 1; display: none; flex-direction: column; min-height: 0; }
+    #list { flex: 1; overflow-y: auto; padding: 14px 14px 20px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { max-width: 82%; border-radius: 18px; padding: 10px 13px; font-size: 13.5px; line-height: 1.55; word-break: break-word; }
+    .msg.u { align-self: flex-end; background: linear-gradient(135deg, #e11d48, #be185d); border-bottom-right-radius: 5px; }
+    .msg.a { align-self: flex-start; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); border-bottom-left-radius: 5px; }
+    .os { margin-top: 5px; font-size: 11px; color: #fda4af; opacity: .82; border-top: 1px dashed rgba(253,164,175,.25); padding-top: 4px; display: none; }
+    .msg.a.show-os .os { display: block; }
+    .meta { margin-top: 3px; font-size: 10px; color: rgba(255,255,255,.45); }
+    .hint { text-align: center; font-size: 11px; color: #a1a1aa; padding: 4px 12px; }
+    form.bar { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(255,255,255,.08); background: rgba(13,8,20,.9); }
+    form.bar input { flex: 1; border-radius: 14px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #fff; padding: 10px 13px; font-size: 14px; outline: none; }
+    form.bar button { border: 0; border-radius: 14px; background: linear-gradient(135deg, #f43f5e, #db2777); color: #fff; font-weight: 600; padding: 0 18px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand"><span class="dot" id="dot"></span><span>六本豆 · 传呼机</span></div>
+      <button class="pill" id="logoutBtn" style="display:none">切换暗号</button>
+    </header>
+
+    <section id="lockScreen">
+      <div class="card">
+        <h1>接通家里那只小狗</h1>
+        <p class="sub">输入你在电脑端「他的房间 → 复古传呼机」设置的同一串私人暗号。<br/>全程本地 ChaCha20-Poly1305 端到端加密，服务器只能看到乱码密文。</p>
+        <input class="inp" id="passInp" type="password" placeholder="输入灵魂暗号…" autocomplete="off" />
+        <button class="btn" id="unlockBtn">连接加密信道</button>
+        <p class="sub" id="lockErr" style="color:#fb7185;margin-top:10px;display:none"></p>
+      </div>
+    </section>
+
+    <section id="chatScreen">
+      <div class="hint" id="statusBar">端到端加密已开启 · 点六本豆气泡可偷看内心 OS</div>
+      <div id="list"></div>
+      <form class="bar" id="sendForm">
+        <input id="msgInp" placeholder="给家里的六本豆发条传呼…" autocomplete="off" />
+        <button type="submit">发送</button>
+      </form>
+    </section>
+  </div>
+
+  <script src="./crypto.js"></script>
+  <script>
+    const API = "../api";
+    let creds = null;
+    let lastId = 0;
+    const seen = new Set();
+    const $ = (id) => document.getElementById(id);
+
+    function appendMsg(id, item) {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const div = document.createElement("div");
+      div.className = "msg " + (item.role === "user" ? "u" : "a");
+      div.textContent = item.text || "";
+      if (item.role !== "user" && item.inner_os) {
+        const os = document.createElement("div");
+        os.className = "os";
+        os.textContent = "♡ 内心 OS：" + item.inner_os;
+        div.appendChild(os);
+        div.onclick = () => div.classList.toggle("show-os");
+      }
+      if (item.ts) {
+        const m = document.createElement("div");
+        m.className = "meta";
+        m.textContent = item.ts;
+        div.appendChild(m);
+      }
+      $("list").appendChild(div);
+      $("list").scrollTop = $("list").scrollHeight;
+    }
+
+    async function poll() {
+      if (!creds) return;
+      try {
+        const r = await fetch(`${API}/pager/${creds.mailboxId}?after=${lastId}`, { cache: "no-store" });
+        if (!r.ok) return;
+        const data = await r.json();
+        for (const it of (data.items || [])) {
+          if (it.id > lastId) lastId = it.id;
+          const plain = LbdCrypto.openJson(creds.key, it.cipher);
+          if (plain) appendMsg(it.id, plain);
+        }
+        $("dot").style.background = "#34d399";
+      } catch {
+        $("dot").style.background = "#fbbf24";
+      }
+    }
+
+    function connectSSE() {
+      try {
+        const es = new EventSource(`${API}/events`);
+        es.addEventListener("mailbox", () => { void poll(); });
+        es.onerror = () => {};
+      } catch {}
+    }
+
+    async function unlock(pass) {
+      $("unlockBtn").disabled = true;
+      $("unlockBtn").textContent = "正在本地派生密钥…";
+      await new Promise((r) => setTimeout(r, 30));
+      try {
+        creds = LbdCrypto.deriveCredentials(pass);
+        localStorage.setItem("lbd_pager_pass", pass);
+        $("lockScreen").style.display = "none";
+        $("chatScreen").style.display = "flex";
+        $("logoutBtn").style.display = "inline-block";
+        lastId = 0;
+        seen.clear();
+        $("list").innerHTML = "";
+        await poll();
+        connectSSE();
+      } finally {
+        $("unlockBtn").disabled = false;
+        $("unlockBtn").textContent = "连接加密信道";
+      }
+    }
+
+    $("unlockBtn").onclick = () => {
+      const p = $("passInp").value.trim();
+      if (p.length < 4) {
+        $("lockErr").textContent = "暗号至少需要 4 个字符";
+        $("lockErr").style.display = "block";
+        return;
+      }
+      $("lockErr").style.display = "none";
+      void unlock(p);
+    };
+
+    $("logoutBtn").onclick = () => {
+      localStorage.removeItem("lbd_pager_pass");
+      creds = null;
+      $("chatScreen").style.display = "none";
+      $("lockScreen").style.display = "flex";
+      $("logoutBtn").style.display = "none";
+    };
+
+    $("sendForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const text = $("msgInp").value.trim();
+      if (!text || !creds) return;
+      $("msgInp").value = "";
+      const now = new Date().toTimeString().slice(0, 5);
+      const cipher = LbdCrypto.sealJson(creds.key, { role: "user", text, ts: now });
+      $("statusBar").textContent = "已加密发送，等待家里电脑的六本豆回复…";
+      try {
+        const r = await fetch(`${API}/pager/${creds.mailboxId}/send`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cipher }),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.id > lastId) lastId = d.id;
+          appendMsg(d.id, { role: "user", text, ts: now });
+        }
+      } catch {
+        $("statusBar").textContent = "网络波动，请稍后重试";
+      }
+    };
+
+    setInterval(poll, 4500);
+    const saved = localStorage.getItem("lbd_pager_pass");
+    if (saved && saved.length >= 4) void unlock(saved);
+    if ("serviceWorker" in navigator && location.protocol === "https:") {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+[Unit]
+Description=Liubendou v1.0.0 E2E Relay & SSE Push Service
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/liubendou-relay/liubendou_relay.py
+Restart=always
+RestartSec=2
+Environment=LBD_HOST=127.0.0.1
+Environment=LBD_PORT=18765
+Environment=LBD_DB_PATH=/var/lib/liubendou-relay/relay.db
+StateDirectory=liubendou-relay
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

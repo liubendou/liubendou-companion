@@ -2,6 +2,14 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.7.0] — 2026-12-18 (Dark Attic Room, Physics Desktop Roamer, Dreams & E2E Mobile Pager)
+
+### Added
+- **Dark attic room & constellation star map** (`HisRoomView.tsx`, `public/room/his-room.webp`, `StarMapModal.tsx`, `DreamsAndCapsulesModals.tsx`, `src/lib/v7Types.ts`): interactive attic view with hotspots, relationship star map, sleep-time subconscious dreams (`dream.rs`, `memory_v7.rs`), and time capsules.
+- **Physics desktop roamer (`roamer.rs`, `RoamerOverlay.tsx`, `roamer` window)**: dedicated transparent `320×210` window (`index.html?mode=roamer`, `4` window modes total) that hops across visible Windows app titlebars with gravity, drag-and-throw, yarn ball play, and note delivery.
+- **Zero-dependency ChaCha20-Poly1305 E2E mobile pager & self-hostable relay** (`crypto.rs`, `sync.rs`, `v7_commands.rs`, `SyncPagerModal.tsx`, `public-web/pager/`, `server/`): pure-Rust + WebCrypto RFC 8439 AEAD + PBKDF2-SHA256 mobile PWA pager and optional zero-dependency Python relay (`server/liubendou_relay.py`).
+- **Verified in-app updater (`updater.rs`, `UpdateModal.tsx`)**: SHA-256 verified update checker & installer helper (strictly opt-in via `LIUBENDOU_UPDATE_URL`).
+
 ## [0.6.0] — 2026-12-18 (36-Stage Secret Exchange & Deep Memory Vault)
 
 ### Added
