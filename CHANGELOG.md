@@ -2,6 +2,12 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.8.0] — 2026-12-18 (Music Lyric Stage & Reversible WorkerW Wallpaper)
+
+### Added
+- **4-theme independent Music Lyric Stage (`src-tauri/src/music.rs`, `src/stage/*`)**: lazy-loaded `index.html?mode=stage` window featuring **Fume**, **Lumière**, **Monet**, and **Classic** live visualizers (`FumeCanvas.tsx`, `LumiereCanvas.tsx`, `MonetAndClassic.tsx`, `MusicStageApp.tsx`, `lyrics.ts`), LRC lyric sync, song memory imprints, confession PV mode, and optional external media control.
+- **Reversible `WorkerW` lyric wallpaper & LLM auto-sleep**: pin/unpin the lyric stage cleanly beneath Windows desktop icons (`set_stage_wallpaper`), manage Windows autostart (`get_autostart` / `set_autostart`), and auto-sleep idle 4B weights (`set_auto_sleep_llm`, `sleep_llm_now`, `wake_llm_now`) to reclaim ~3 GB RAM/VRAM on 8 GB machines.
+
 ## [0.7.0] — 2026-12-18 (Dark Attic Room, Physics Desktop Roamer, Dreams & E2E Mobile Pager)
 
 ### Added

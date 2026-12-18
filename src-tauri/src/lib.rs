@@ -6,6 +6,7 @@ pub mod emotion;
 pub mod llm;
 pub mod memory;
 pub mod memory_v7;
+pub mod music;
 pub mod persona;
 pub mod roamer;
 pub mod secrets_36;
@@ -22,6 +23,7 @@ pub mod desktop {
         false
     }
     pub fn notify_background_event(_app: &AppHandle, _icon: &str, _title: &str, _body: &str, _mood: &str) {}
+    pub fn unpin_room_wallpaper_if_needed(_app: &AppHandle) {}
 }
 
 use std::path::PathBuf;
@@ -1540,6 +1542,25 @@ pub fn run() {
             v7_commands::list_friend_postcards,
             v7_commands::mark_postcards_seen,
             v7_commands::trigger_demo_friend_visit,
+            music::open_music_stage,
+            music::close_music_stage,
+            music::set_stage_wallpaper,
+            music::get_stage_settings,
+            music::update_stage_settings,
+            music::set_auto_sleep_llm,
+            music::sleep_llm_now,
+            music::wake_llm_now,
+            music::get_autostart,
+            music::set_autostart,
+            music::fetch_song_lyrics,
+            music::report_lyric_moment,
+            music::record_song_imprint,
+            music::get_song_imprint,
+            music::list_song_imprints,
+            music::broadcast_stage_track,
+            music::control_external_media,
+            music::trigger_confession_pv,
+            music::poll_folia_stage,
             hide_main,
             enter_calm,
             quit_app,
