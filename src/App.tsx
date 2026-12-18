@@ -319,7 +319,7 @@ export const App: React.FC = () => {
   const [diaryLoading, setDiaryLoading] = useState(false);
   const [bustedFlash, setBustedFlash] = useState(false);
   const [bustedThisSession, setBustedThisSession] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.9.0");
+  const [appVersion, setAppVersion] = useState("0.9.1");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
@@ -608,7 +608,7 @@ export const App: React.FC = () => {
       setHeartRate(data.heart_rate_bpm);
       setInterrogationLeft(data.interrogation_left);
       setFakeBlockSec(data.fake_block_remaining_sec);
-      setAppVersion(data.app_version || "0.9.0");
+      setAppVersion(data.app_version || "0.9.1");
       refreshRoom();
       void invokeBackend<boolean>("get_roamer_enabled")
         .then(setRoamerEnabled)

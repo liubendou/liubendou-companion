@@ -2,6 +2,14 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.9.1] — 2026-12-18 (Stability Hotfix & Complete Open-Source Parity)
+
+### Added & Fixed
+- **Sub-window `SubWindowErrorBoundary` (`src/main.tsx`)**: wraps all 4 lazy-loaded sub-windows (`stage`, `island`, `prank`, `wallpaper`) so a sub-window render failure displays a recoverable diagnostic card with a 1-click close button instead of a blank transparent frame.
+- **WebView2 async window creation (`wry#583` mitigation)**: all dynamically created secondary windows run asynchronously to prevent UI-thread deadlocks on Windows WebView2.
+- **Attic vinyl hotspot & Music Stage native drag-and-drop**: fixed attic room vinyl player click-target alignment and ensured native audio drag-and-drop works reliably in the Music Lyric Stage.
+- **Full `v0.9.1` documentation, benchmarks & metadata parity**: updated `README.md`, `README.zh-CN.md`, `benchmarks/README.md`, `docs/architecture.md`, `docs/quickstart.md`, `SECURITY.md`, `AGENTS.md`, `llms.txt`, `context7.json`, `.devin/wiki.json`, `.env.example`, `installer/`, and `scripts/` to `v0.9.1`, and expanded CI privacy grep to cover `server/` and `public-web/`.
+
 ## [0.9.0] — 2026-12-18 (Desktop Pranks, Dynamic Island, Live Attic Wallpaper & 8-Window Architecture)
 
 ### Added

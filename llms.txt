@@ -1,6 +1,6 @@
-# Liubendou Companion (六本豆) v0.5.0
+# Liubendou Companion (六本豆) v0.9.1
 
-> Local-first Windows AI desktop companion built with Tauri 2 (Rust), React 19 (TypeScript), and llama.cpp (offline 4B GGUF). AGPL-3.0-only, 10,709 LOC (Rust/TS/CSS/C), 3 window modes (main + transparent peek + transparent sticky-note/doodle), 116.39 kB gzip JS entry, 6-mood Maltese sprite (252.2 KB WebP), 6 dynamic accessories, 7-hormone emotion engine, live ECG heartbeat bar (66-148 bpm), strictly local foreground window awareness, prop box, 10 s stare contract, creeping ribbons, deleted-draft snitching & opt-in clipboard teasing (disabled by default), interrogation/5-minute fake-block/coaxing dynamics, <os> inner monologue, milestone cinema (1k/10k/100k messages), optional password-free NSIS installer with a 195.5 KB resumable Win32 GGUF downloader, and offline SQLite memory with zero background network calls from the desktop app.
+> Local-first Windows AI desktop companion built with Tauri 2 (Rust), React 19 (TypeScript), and llama.cpp (offline 4B GGUF with idle auto-sleep). AGPL-3.0-only, 27,717 LOC (13,478 Rust / 12,889 TS+TSX / 435 CSS / 394 Relay Py / 521 Installer C), 8 window modes (main, peek, note, physics roamer, lazy 4-theme audio-reactive Music Lyric Stage, lazy Dynamic Island, lazy 4-level desktop pranks with Ctrl+Shift+H boss key, lazy reversible WorkerW live attic wallpaper) wrapped in SubWindowErrorBoundary, 153.91 kB gzip main JS entry, 6-mood Maltese sprite (252.2 KB WebP), 7-hormone emotion engine, live ECG heartbeat bar (66-148 bpm), 36-stage secret exchange & vault drawer, desk-lamp rain co-presence, dark attic room (64.3 KB WebP) with star map/dreams/time capsules, opt-in ChaCha20-Poly1305 E2E mobile pager PWA + zero-dependency Python relay, optional password-free NSIS installer, and offline SQLite memory with zero background network calls by default.
 
 ## Core Links
 - [README (EN)](https://github.com/liubendou/liubendou-companion/blob/main/README.md)
@@ -8,5 +8,6 @@
 - [Quickstart](https://github.com/liubendou/liubendou-companion/blob/main/docs/quickstart.md)
 - [Architecture](https://github.com/liubendou/liubendou-companion/blob/main/docs/architecture.md)
 - [Installer Guide](https://github.com/liubendou/liubendou-companion/blob/main/installer/README.md)
+- [Self-Hosted Relay Guide](https://github.com/liubendou/liubendou-companion/blob/main/server/README.md)
 - [Benchmarks](https://github.com/liubendou/liubendou-companion/blob/main/benchmarks/README.md)
 - [Agent Skill](https://github.com/liubendou/liubendou-companion/blob/main/skills/liubendou-companion/SKILL.md)

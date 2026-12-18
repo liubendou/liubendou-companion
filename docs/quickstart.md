@@ -1,10 +1,10 @@
-# Quickstart Guide (`v0.5.0`)
+# Quickstart Guide (`v0.9.1`)
 
 ## 1. Prerequisites
 - **OS**: Windows 10 / 11 (64-bit) with WebView2 Runtime (or Linux for cross-compilation via `x86_64-pc-windows-gnu`)
 - **Node.js**: 22+
 - **Rust**: stable toolchain (`rustup`)
-- **Python**: 3.9+ (optional, for CLI / MCP helper / benchmark script)
+- **Python**: 3.9+ (optional, for CLI / MCP helper / benchmark script / self-hosted E2E relay)
 - **MinGW-w64 & NSIS**: optional (`x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, `makensis`) to compile the password-free Windows installer in `installer/`
 
 ## 2. Clone & Verify
@@ -30,6 +30,7 @@ npm run build
 ```bash
 npm run tauri dev
 ```
+Press **`Ctrl+Shift+H`** at any time (global boss key) to hide all companion windows and cleanly detach any `WorkerW` wallpaper layer.
 
 ## 5. Cross-Check from Linux
 ```bash
@@ -39,5 +40,6 @@ npm run build
 cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnu --release --locked
 ```
 
-## 6. Build the Optional Password-Free NSIS Installer
-See [`installer/README.md`](../installer/README.md) for compiling `ModelDownloader.exe` and `installer/liubendou-setup-official.nsi` (supports 0-second reuse of an existing model, colocated offline `.gguf` copy, or resumable WinHTTP download).
+## 6. Optional Self-Hosted E2E Mobile Pager & NSIS Installer
+- **E2E Pager Relay**: See [`server/README.md`](../server/README.md) and `.env.example` (`LIUBENDOU_RELAY_URL`, strictly opt-in).
+- **Password-Free NSIS Installer**: See [`installer/README.md`](../installer/README.md) for compiling `ModelDownloader.exe` and `installer/liubendou-setup-official.nsi`.

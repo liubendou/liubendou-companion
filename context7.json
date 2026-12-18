@@ -1,12 +1,12 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Liubendou Companion (六本豆)",
-  "description": "Local-first Windows AI desktop companion (v0.5.0, 10,709 LOC) written in Rust (Tauri 2) and TypeScript (React 19) using llama.cpp for offline 4B GGUF inference, featuring a 6-mood Maltese sprite, 6 accessories, 7-hormone state machine, live ECG heartbeat bar, local foreground window awareness, edge-peeking & sticky-note overlays, prop box, 10 s stare contract, creeping ribbons, deleted-draft & opt-in clipboard reactions, <os> inner monologue, milestone cinema, and an optional password-free NSIS installer with a resumable Win32 GGUF downloader.",
-  "folders": ["docs", "benchmarks", "skills", "installer"],
+  "description": "Local-first Windows AI desktop companion (v0.9.1, 27,717 LOC) written in Rust (Tauri 2) and TypeScript (React 19) using llama.cpp for offline 4B GGUF inference. Features 8 transparent/layered window modes (chat, edge-peeker, sticky notes, physics titlebar roamer, 4-theme audio-reactive Music Lyric Stage, Dynamic Island, 4-level desktop pranks with Ctrl+Shift+H boss key, reversible WorkerW live attic wallpaper), 7-hormone state machine, 36-stage secret exchange, dark attic room, star map, dreams, opt-in ChaCha20-Poly1305 E2E mobile pager PWA, and password-free NSIS installer.",
+  "folders": ["docs", "benchmarks", "skills", "installer", "server"],
   "excludeFolders": [".github", "dist", "node_modules", "assets", "src-tauri/target", "release-out"],
   "excludeFiles": ["CHANGELOG.md", "package-lock.json", "Cargo.lock"],
   "rules": [
-    "The desktop app runs 100% offline with zero hardcoded remote endpoints; only the optional installer helper installer/model_downloader.c contacts hf-mirror.com or huggingface.co during setup when no local GGUF exists.",
+    "The desktop app runs 100% offline by default with zero hardcoded remote endpoints; the E2E pager relay (LIUBENDOU_RELAY_URL) and SHA-256 updater (LIUBENDOU_UPDATE_URL) are strictly opt-in, and installer/model_downloader.c only contacts hf-mirror.com or huggingface.co during setup when no local GGUF exists.",
     "Always invoke scripts/liubendou_cli.py with --json --yes before the subcommand."
   ]
 }

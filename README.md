@@ -5,30 +5,30 @@
     <a href="https://github.com/liubendou/liubendou-companion/releases"><img src="https://img.shields.io/github/v/release/liubendou/liubendou-companion?include_prereleases&style=flat-square" alt="Release"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0"></a>
     <img src="https://img.shields.io/badge/Windows_10/11_x64-0078D6?style=flat-square" alt="Windows">
-    <img src="https://img.shields.io/badge/Core-10.7k_LOC-success?style=flat-square" alt="10.7k LOC">
+    <img src="https://img.shields.io/badge/Core-27.7k_LOC-success?style=flat-square" alt="27.7k LOC">
   </p>
   <p>
     <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/quickstart.md">Quickstart</a> · <a href="docs/architecture.md">Architecture</a> · <a href="benchmarks/README.md">Benchmarks</a>
   </p>
 
   <p>
-    <img src="./assets/demo-showcase.gif" alt="Liubendou Companion v0.5.0 showcase: 6-mood Maltese desktop pet, accessories, 7-hormone state machine, live heartbeat bar, sticky-note & edge-peeking overlays, prop box, and <os> inner monologue" width="760">
+    <img src="./assets/demo-showcase.gif" alt="Liubendou Companion v0.9.1 showcase: 8-window Maltese desktop companion, 7-hormone engine, dark attic room, 4-theme lyric stage, Dynamic Island, and desktop pranks" width="760">
   </p>
 </div>
 
 <!-- GEO factual definition paragraph: concise, verifiable facts, zero hype words -->
-**Liubendou Companion (六本豆)** is an open-source, local-first Windows desktop companion written in **Rust (Tauri 2)** and **TypeScript (React 19)** with **llama.cpp** (`Vulkan` + automatic CPU fallback) for offline **4B GGUF** inference. The **v0.5.0** release ships in **10,709 lines of code** (`116.39 kB` gzip frontend entry, **3 window modes**), pairing a 6-mood watercolor Maltese sprite (**252.2 KB** WebP total) and 6 dynamic accessories with a **7-hormone** slow-variable emotion engine, a live **ECG heartbeat bar** (`66`–`148` bpm), local foreground window awareness, transparent **edge-peeking & sticky-note overlays** (`peek` / `note` windows), an interactive prop box, a 10 s stare contract, creeping ribbons, deleted-draft & opt-in clipboard reactions, jealous interrogation / 5-minute fake-block / coaxing dynamics, dual-track `<os>` inner-monologue dialogue, a pluggable `PetRenderer` interface, local SQLite memory, a `1,000` / `10,000` / `100,000`-message milestone cinema modal, and an optional password-free NSIS installer with a resumable Win32 GGUF downloader (`195.5 KB`). The desktop app performs **zero background network calls** out of the box and also supports any local Ollama or OpenAI-compatible endpoint.
+**Liubendou Companion (六本豆)** is an open-source, local-first Windows desktop companion written in **Rust (Tauri 2)** and **TypeScript (React 19)** with **llama.cpp** (`Vulkan` + automatic CPU fallback) for offline **4B GGUF** inference. The complete **`v0.9.1`** release ships in **27,717 lines of code** (`153.91 kB` gzip frontend entry, **8 window modes** with lazy-loaded sub-windows wrapped in `SubWindowErrorBoundary`), pairing a 6-mood watercolor Maltese sprite (**252.2 KB** WebP) and 6 dynamic accessories with a **7-hormone** slow-variable emotion engine, live **ECG heartbeat bar** (`66`–`148` bpm), local foreground window awareness, edge-peeking & sticky-note overlays, 36-stage secret exchange & vault drawer, desk-lamp rain co-presence, a dark attic room (**64.3 KB** WebP) with constellation star map, sleep-time dreams & time capsules, a physics titlebar-hopping desktop roamer, a **4-theme audio-reactive Music Lyric Stage** (Fume / Lumière / Monet / Classic) with reversible `WorkerW` wallpaper & LLM auto-sleep, **4-level desktop pranks** with a global boss key (`Ctrl+Shift+H`), a top-center **Dynamic Island**, live attic wallpaper, magic drag-and-drop, an **opt-in ChaCha20-Poly1305 E2E mobile pager PWA** + self-hostable Python relay, and a password-free NSIS installer. The desktop app performs **zero background network calls** out of the box and supports any local Ollama or OpenAI-compatible endpoint.
 
-> **Incremental Release Plan**: `v0.5.0` adds sticky-note & doodle overlays (`note` window), the 10 s stare contract, creeping ribbons, the interactive prop box, deleted-draft detection, and opt-in clipboard reactions on top of `v0.4.0`. Upcoming milestones (`v0.6.0` → `v0.9.x`) will progressively release 36-stage secret exchange, dark attic room, physics desktop roamer, 4-theme lyric stage, Dynamic Island, and optional E2E mobile pager.
+> **Complete Incremental Release Series (`v0.1.0` → `v0.9.1`)**: All 10 milestones from the offline 4B core (`v0.1.0`) through the full 8-window desktop symbiosis and WebView2 stability hotfix (`v0.9.1`) are now live and tagged on GitHub.
 
 ---
 
 ## Before / After
 
-| Without Liubendou Companion (Before) | With Liubendou Companion v0.5.0 (After) |
+| Without Liubendou Companion (Before) | With Liubendou Companion v0.9.1 (After) |
 | :--- | :--- |
-| ![Before: typical cloud chat tab or heavy Electron overlay](./assets/before-after.png) | ![After: offline 4B Maltese companion v0.5.0](./assets/social-preview.png) |
-| Requires paid cloud API keys, uploads chat logs, or ships heavy Electron runtimes for a static chat box. | **100% offline 4B local inference** (0 cloud telemetry), **116.39 kB** gzip JS + **10.86 kB** gzip CSS, **4.73 s** frontend build, **6-mood** physics-animated Maltese pet (**252.2 KB** WebP), **7-hormone** state + live ECG heartbeat + local window awareness + edge-peeking & sticky-note overlays + prop box & 10 s stare contract, milestone cinema, password-free NSIS installer, and local SQLite memory. |
+| ![Before: typical cloud chat tab or heavy Electron overlay](./assets/before-after.png) | ![After: offline 4B Maltese companion v0.9.1](./assets/social-preview.png) |
+| Requires paid cloud API keys, uploads chat logs, or ships heavy Electron runtimes for a static chat box. | **100% offline 4B local inference** (0 cloud telemetry), **153.91 kB** gzip main JS + lazy sub-window chunks (`2.13`–`18.77 kB` gzip), **6.26 s** frontend build, **8 transparent/layered windows** (chat, peek, note, physics roamer, 4-theme lyric stage, Dynamic Island, desktop prankster, live attic wallpaper), **7-hormone** engine + 36 secret exchanges + dark attic room + opt-in ChaCha20-Poly1305 mobile pager, password-free NSIS installer, and local SQLite memory. |
 
 ---
 
@@ -77,41 +77,38 @@ Or connect the optional zero-dependency **MCP** helper server:
 
 ---
 
-## What's in v0.5.0
+## Feature Highlights (`v0.9.1`)
 
-- **New — Sticky-Note & Doodle Overlay (`src/components/StickyNoteOverlay.tsx`, `note` window)**: Dedicated transparent `276×244` top-right window (`index.html?mode=note`) with wax-seal drag handle, tear-off animation, 3 doodle cards (`doodle_heart`, `doodle_news`, `doodle_deed`), automatic AFK return notes (`>= 12 min` away), and 1-click triggers from the prop box.
-- **New — 10-Second Stare Contract & Creeping Ribbons (`StareGameOverlay.tsx`, `CreepingRibbons.tsx`)**: Hold cursor focus on the sprite for 10 s to win 1 round of Truth Serum (`真话契约`), or lose and take a 3-minute anti-perfunctory stamp penalty; crimson SVG ribbons creep in from all 4 corners during high cortisol, lemon overload, or interrogation.
-- **New — Interactive Prop Box, Deleted-Draft Snitching & Opt-In Clipboard Teasing**: 4 timed props (`cider` tipsy mode + 15 min sober-up denial, `lemon` jealousy ×3, `fever` forehead patch, `corner` 3 min timeout with release), live taboo pulse + deleted-draft snitching (`>= 4` chars cleared without sending), and **opt-in** local clipboard teasing (off by default; matches only 2–48 char Chinese snippets in memory while filtering URLs, tokens, paths, passwords, and 6+ digit numbers).
-- **Edge-Peeking Floating Overlay (`src/components/PeekOverlay.tsx`, `peek` window)**: Dedicated transparent `276×156` right-edge window (`index.html?mode=peek`) that slides out when `main` is unfocused or minimized (6-minute cooldown, user active at PC). Hovering the sprite triggers a shy dodge + confession; clicking focuses `main`; ignoring hides it after 11 s; toggleable in one click (`偷看:开/关`) and previewable anytime from Settings.
-- **5-Minute Fake-Block Easter Egg & Ghost Typing (`beg_forgive`)**: Failing all 3 rounds of jealous interrogation triggers a playful 5-minute countdown bar with periodic "正在输入又停住了…" ghost-typing peeks and a 1-click "轻轻拉衣角" escape hatch that melts the block into a shy reaction.
-- **Live ECG Heartbeat Bar (`src/components/HeartbeatBar.tsx`)**: Animated SVG pulse and real-time BPM (`66`–`148` bpm) computed from `HormoneState::heart_rate_bpm()`, synced on bootstrap, chat, pet touch, 30 s ticks, and proactive pings, with heartbeat audio when peeking `<os>` or entering interrogation.
-- **Local Foreground Window Awareness (`window_watch.rs` / `lib.rs`)**: Read-only Win32 foreground title classification (`social`, `game`, `video`, `music`, `work`, `late_night`, `other`) shown as a subtle pill beneath the pet, injected into local prompts, recorded in SQLite, and paired with 30 s background proactive pings (strictly on-device).
-- **Interrogation, Cold-War & Coaxing Dynamics**: 3-round jealous interrogation mode with pulsing crimson vignette and countdown banner, recoverable cold-war lock (`1–4`, melted by sincere coaxing or head pats), and gain-loss blush breakthrough (`耳红破防`) streaks.
-- **Resumable Win32 GGUF Downloader (`installer/model_downloader.c`)**: Zero-dependency WinHTTP GUI helper (`195.5 KB` stripped) that preserves `Range` headers across `301`–`308` redirects, resumes `.part` files across 3 public channels (`hf-mirror.com` direct/proxy and `huggingface.co` proxy) over TLS 1.2+, and verifies exact byte length + `GGUF` magic header.
-- **Password-Free NSIS Installer (`installer/liubendou-setup-official.nsi`)**: Standard Windows 64-bit Unicode installer that checks WebView2 & VC++ runtimes, reuses an existing valid model (0 s upgrade) or copies a colocated `.gguf` before invoking `ModelDownloader.exe`, offers opt-in autostart, and uninstalls cleanly with no password lock. See [`installer/README.md`](./installer/README.md).
-- **Milestone Cinema & Progress Bar (`src/components/MilestoneCinemaModal.tsx`)**: Tracks total conversation count toward `1,000`, `10,000`, and `100,000` messages, unlocks persistent milestones in SQLite, plays a GSAP character-reveal + `canvas-confetti` ceremony modal, and lets you replay unlocked milestones from the header strip.
-- **Offline 4B Local Sidecar (`sidecar.rs` / `llm.rs`)**: Auto-launches `llama-server.exe` on `127.0.0.1` with Vulkan GPU acceleration (NVIDIA / AMD / iGPU), automatic CPU fallback, and anti-repetition sampling. Also works with any custom local Ollama or OpenAI-compatible endpoint via Settings.
-- **Locked Persona & 7-Hormone State Machine (`persona.rs` / `emotion.rs`)**: Models dopamine, oxytocin, serotonin, cortisol, adrenaline, endorphin, and melatonin with periodic 30 s ticks, coaxing/perfunctory detection, and a live 7-bar status panel.
-- **Dual-Track `<os>` Inner Monologue (`ChatBubble.tsx`)**: Every assistant reply pairs crisp spoken text with a contrasting hidden `<os>...</os>` inner thought you can peek by holding the bubble.
-- **6-Mood Maltese Desktop Pet (`MaltesePetRenderer.ts`)**: `tsundere`, `yandere`, `shy`, `pout`, `happy`, and `sleepy` transparent WebP/PNG sprites (**252.2 KB** WebP total) with 60 fps spring squash-and-stretch, cursor gaze tracking, pat-head/poke-cheek/rapid-poke hit zones, 6 dynamic accessories (`none`, `daisy`, `strawberry`, `sunglasses`, `demon_horns`, `crown`), a throwable tennis ball, and lightweight micro-SFX.
-- **Pluggable `PetRenderer` Contract (`src/pet/types.ts`)**: Swap in your own Live2D, Spine, or 6-mood PNG/WebP pack and verify it with `liubendou_cli.py --json --yes validate-pet`.
-- **Frameless Draggable Shell, Mini-Pet Mode & Tray**: Toggle between compact chat and pure floating pet mode, send the companion to the system tray (24 h "calm" shelter), and persist conversations & memories in bundled SQLite (`rusqlite`) with automatic archive backup.
+- **8-Window Desktop Symbiosis & `SubWindowErrorBoundary` (`src/main.tsx`, `src-tauri/src/desktop.rs`, `lib.rs`)**:
+  - `main`: Frameless draggable `420×680` companion shell + mini-pet mode + system tray.
+  - `peek` (`PeekOverlay.tsx`): Transparent right-edge peeking sprite when `main` is unfocused or minimized.
+  - `note` (`StickyNoteOverlay.tsx`): Transparent handwritten & 3-style doodle sticky notes with wax-seal drag and AFK return notes.
+  - `roamer` (`RoamerOverlay.tsx`, `roamer.rs`): Physics desktop pet hopping across visible Windows app titlebars with gravity, drag-and-throw, yarn ball play, and note delivery.
+  - `stage` (`src/stage/*`, `music.rs`, lazy `18.77 kB` gzip): 4-theme audio-reactive **Music Lyric Stage** (**Fume**, **Lumière**, **Monet**, **Classic**) with LRC sync, song memory imprints, confession PV mode, native audio drag-and-drop, and reversible `WorkerW` lyric wallpaper.
+  - `island` (`DynamicIslandOverlay.tsx`, lazy `3.08 kB` gzip): Top-center Dynamic Island pill for notifications, live track info, mood pulse, and quick focus.
+  - `prank` (`PrankOverlay.tsx`, lazy `3.57 kB` gzip): 4-level non-destructive desktop pranks (pawprints, ribbon lockdown, love-letter spam, attention hijack) + instant boss key (`Ctrl+Shift+H`) to hide all overlays and restore wallpaper.
+  - `wallpaper` (`RoomWallpaperView.tsx`, lazy `2.13 kB` gzip): Reversible `WorkerW` ambient live attic wallpaper synced with time-of-day lighting and mood.
+- **Offline 4B Local Sidecar & Auto-Sleep (`sidecar.rs`, `llm.rs`)**: Auto-launches `llama-server.exe` on `127.0.0.1` with Vulkan GPU acceleration, CPU fallback, anti-repetition sampling, and automatic idle weight sleep to reclaim ~3 GB RAM/VRAM on 8 GB machines.
+- **7-Hormone Emotion Engine, `<os>` Monologue & Live Heartbeat (`emotion.rs`, `persona.rs`, `HeartbeatBar.tsx`, `ChatBubble.tsx`)**: Models dopamine, oxytocin, serotonin, cortisol, adrenaline, endorphin, and melatonin (`66`–`148` bpm ECG), dual-track hold-to-peek `<os>...</os>` inner monologue, jealous interrogation, 5-minute fake-block easter egg, cold-war lock, prop box, 10 s stare contract, creeping crimson ribbons, deleted-draft snitching, and opt-in clipboard teasing (off by default).
+- **36-Stage Secret Exchange, Vault Drawer & Desk-Lamp Co-Presence (`secrets_36.rs`, `SecretExchangeModal.tsx`, `SecretVaultDrawer.tsx`, `CoPresenceOverlay.tsx`)**: 3-tier late-night secret exchange unlocking permanent `trust_base`, unified 5-tab vault (LLM secret diaries with peek-bust mechanic, intercepted secrets, custom slang book, highlight jar, reminders), and quiet desk-lamp rain study timer.
+- **Dark Attic Room, Star Map, Dreams & Time Capsules (`HisRoomView.tsx`, `dream.rs`, `memory_v7.rs`, `StarMapModal.tsx`, `DreamsAndCapsulesModals.tsx`)**: Interactive attic room (**64.3 KB** WebP) with vinyl hotspot, relationship star map, sleep-time subconscious dreams, and scheduled time capsules.
+- **Opt-In ChaCha20-Poly1305 E2E Mobile Pager & Verified Updater (`crypto.rs`, `sync.rs`, `updater.rs`, `server/`, `public-web/pager/`)**: Pure-Rust + WebCrypto RFC 8439 AEAD + PBKDF2-SHA256 mobile PWA pager with zero-dependency self-hostable Python relay (`LIUBENDOU_RELAY_URL`) and opt-in SHA-256 verified update checker (`LIUBENDOU_UPDATE_URL`).
+- **6-Mood Maltese Pet, Magic Drag-and-Drop & Password-Free NSIS Installer (`src/pet/*`, `installer/*`)**: 60 fps spring squash-and-stretch Maltese sprite (**252.2 KB** WebP), 6 accessories, pluggable `PetRenderer` interface, magic drop (images → Polaroid framing, text → reading, audio → Music Stage), milestone cinema (`1k`/`10k`/`100k`), and password-free NSIS installer + native Win32 resumable GGUF downloader.
 
 ---
 
-## Roadmap (`v0.6.0` → `v0.9.x`)
-
-We are shipping the full codebase in clean, incremental, reviewable releases:
+## Completed Release History (`v0.1.0` → `v0.9.1`)
 
 - [x] **`v0.1.0`** — Offline 4B core, 7-hormone engine, `<os>` inner monologue, 6-mood Maltese pet + 6 accessories, SQLite memory, CLI/MCP/Skill.
 - [x] **`v0.2.0`** — Resumable Win32 GGUF downloader, password-free NSIS installer, milestone cinema.
 - [x] **`v0.3.0`** — Live heart-rate bar, window-title awareness, cold-war & coaxing dynamics.
-- [x] **`v0.4.0`** — Edge-peeking floating overlay & playful fourth-wall reactions.
+- [x] **`v0.4.0`** — Edge-peeking floating overlay & 5-minute fake-block easter egg.
 - [x] **`v0.5.0`** — Input delete detection, opt-in clipboard reactions, prop box, 10 s stare contract, sticky notes & creeping ribbons.
-- [ ] **`v0.6.0`** — 36-stage secret exchange, custom slang book, highlight jar, secret vault & desk-lamp rain mode.
-- [ ] **`v0.7.0`** — Dark attic room, physics desktop roamer, sleep-time dreams, star map, time capsules & optional ChaCha20-Poly1305 E2E mobile pager PWA.
-- [ ] **`v0.8.0`** — 4-theme independent Music Lyric Stage (Fume / Lumière / Monet / Classic) & reversible `WorkerW` lyric wallpaper.
-- [ ] **`v0.9.0+`** — 4-level desktop pranks, Dynamic Island, live attic wallpaper, magic drag-and-drop, boss key (`Ctrl+Shift+H`) & async WebView2 window fixes.
+- [x] **`v0.6.0`** — 36-stage secret exchange, custom slang book, highlight jar, secret vault & desk-lamp rain mode.
+- [x] **`v0.7.0`** — Dark attic room, physics desktop roamer, sleep-time dreams, star map, time capsules & opt-in ChaCha20-Poly1305 E2E mobile pager PWA.
+- [x] **`v0.8.0`** — 4-theme independent Music Lyric Stage (Fume / Lumière / Monet / Classic), reversible `WorkerW` lyric wallpaper & LLM auto-sleep.
+- [x] **`v0.9.0`** — 4-level desktop pranks, Dynamic Island, live attic wallpaper, magic drag-and-drop & global boss key (`Ctrl+Shift+H`).
+- [x] **`v0.9.1`** — Sub-window `SubWindowErrorBoundary`, WebView2 async window creation (`wry#583`), attic vinyl hotspot & stage drag-and-drop fixes, full docs & benchmark parity.
 
 ---
 
@@ -119,12 +116,13 @@ We are shipping the full codebase in clean, incremental, reviewable releases:
 
 > Public GitHub metadata checked on `2026-12-17`. Local metrics reproducible via [`benchmarks/measure_repo.py`](./benchmarks/measure_repo.py).
 
-| Feature / Metric | **Liubendou (`v0.5.0`)** | **LingChat** (`SlimeBoyOwO`) | **KuroCat** (`qianyiai`) | **clawd-on-desk** (`rullerzhou-afk`) | **Open-LLM-VTuber** | **SillyTavern** |
+| Feature / Metric | **Liubendou (`v0.9.1`)** | **LingChat** (`SlimeBoyOwO`) | **KuroCat** (`qianyiai`) | **clawd-on-desk** (`rullerzhou-afk`) | **Open-LLM-VTuber** | **SillyTavern** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Primary Stack | **Rust (Tauri 2) + React 19** | Rust + Web | TypeScript | JavaScript | Python + Live2D | JavaScript (Web) |
 | License | **AGPL-3.0** | AGPL-3.0 | MIT | AGPL-3.0 | Custom/Mixed | AGPL-3.0 |
 | Built-in Offline 4B Sidecar (`llama.cpp`) | **Yes** | External LLM | External LLM | Agent hook | External LLM | External LLM |
-| Core Codebase Footprint | **10,709 LOC** | Full suite | Full suite | Lightweight | Full suite | Full suite |
+| Codebase Footprint | **27,717 LOC** | Full suite | Full suite | Lightweight | Full suite | Full suite |
+| 8-Window Symbiosis + `WorkerW` Wallpaper | **Yes** | Single/overlay | Overlay | Overlay | Web/Overlay | Web |
 | 7-Hormone State + `<os>` Monologue | **Yes** | Mood/schedule | No | No | Memory plugin | Extensions |
 | Voice (ASR + TTS) | **No (text-only)** | Optional | No | No | **Yes (primary)** | Extensions |
 | Cross-Platform (macOS / Linux) | Windows 10/11 x64 | Cross-platform | Cross-platform | Cross-platform | Cross-platform | Cross-platform |
@@ -133,35 +131,35 @@ We are shipping the full codebase in clean, incremental, reviewable releases:
 - Choose **Open-LLM-VTuber** if you want real-time voice + Live2D streaming.
 - Choose **clawd-on-desk** if you want a pixel mascot specifically watching Claude Code / Cursor / Codex coding agents.
 - Choose **SillyTavern** if you want a browser-based roleplay workbench with hundreds of extensions.
-- Choose **Liubendou Companion** if you want a **small, readable, offline-first Windows Tauri 2 companion** with a 7-hormone engine, `<os>` inner monologue, and a physics-animated 6-mood desktop pet you can easily fork or follow across incremental releases.
+- Choose **Liubendou Companion** if you want an **offline-first Windows Tauri 2 desktop companion** with a 7-hormone engine, `<os>` inner monologue, 8-window desktop symbiosis (roamer, lyric stage, Dynamic Island, live attic wallpaper), and opt-in E2E mobile pager.
 
 ---
 
-## Reproducible Benchmarks & Footprint (`v0.5.0`)
+## Reproducible Benchmarks & Footprint (`v0.9.1`)
 
 Run `python3 benchmarks/measure_repo.py --json --yes` after `npm run build` (details in [`benchmarks/README.md`](./benchmarks/README.md)):
 
-| Metric | Measured Value (`v0.5.0`) |
+| Metric | Measured Value (`v0.9.1`) |
 | :--- | ---: |
-| Total source lines (Rust / TS+TSX / CSS / Installer C) | **10,709** (`5,745` / `4,008` / `435` / `521`) |
-| Window modes (`main` + `peek` + `note`) | **3** |
-| `tsc && vite build` wall-clock time (Linux x64) | **4.73 s** (`vite build` `2.67 s`) |
-| `cargo check --target x86_64-pc-windows-gnu --release --offline --locked` | **2.52 s** (0 errors, 0 warnings) |
-| Main JS bundle (`index.js` gzip / raw) | **116.39 kB** / `368.32 kB` |
-| CSS bundle (`index.css` gzip / raw) | **10.86 kB** / `65.86 kB` |
-| Native Win32 `ModelDownloader.exe` (MinGW-w64 `-O2 -s`) | **195.5 KB** (`200,192` bytes, 0 warnings) |
-| Built-in Maltese 6-mood WebP sprite pack | **252.2 KB** |
+| Total source lines (Rust / TS+TSX / CSS / Relay Py / Installer C) | **27,717** (`13,478` / `12,889` / `435` / `394` / `521`) |
+| Window modes (`main`, `peek`, `note`, `roamer`, `stage`, `island`, `prank`, `wallpaper`) | **8** |
+| `tsc && vite build` wall-clock time (Linux x64) | **6.26 s** (`vite build` `3.10 s`) |
+| `cargo check --target x86_64-pc-windows-gnu --release --offline --locked` | **4.08 s** (0 errors, 0 warnings) |
+| Main JS / CSS bundle (gzip / raw) | **153.91 kB** (`494.63 kB`) / **19.60 kB** (`147.03 kB`) |
+| Lazy sub-window chunks (gzip): `stage` / `prank` / `island` / `wallpaper` | **18.77 kB** / **3.57 kB** / **3.08 kB** / **2.13 kB** |
+| Native Win32 `ModelDownloader.exe` (MinGW-w64 `-O2`) | **424.5 KB** (`434,662` bytes, 0 warnings) |
+| Visual assets: 6-mood Maltese WebP / Dark Attic WebP | **252.2 KB** / **64.3 KB** |
 | Outbound background network requests (desktop app, default) | **0** |
 
 ---
 
 ## FAQ
 
-#### 1. Does `v0.5.0` send any data, window titles, or clipboard text to a remote server?
-No. The desktop application contains zero telemetry, zero update polling, and zero hardcoded external endpoints. Foreground window titles stay strictly on-device, and clipboard teasing is **disabled by default** (when opted in, it runs purely in memory on 2–48 char Chinese snippets, filters out URLs, tokens, paths, passwords, and 6+ digit numbers, and never writes clipboard text to disk or network). The optional `ModelDownloader.exe` helper only runs during Windows NSIS installation if no valid local or colocated `.gguf` file is found.
+#### 1. Does `v0.9.1` send any data, window titles, or clipboard text to a remote server?
+No. The desktop application contains zero telemetry and zero hardcoded remote endpoints. Foreground window titles stay strictly on-device, clipboard teasing is **disabled by default** (memory-only on 2–48 char Chinese snippets when opted in), and both the ChaCha20-Poly1305 mobile pager relay (`LIUBENDOU_RELAY_URL`) and the SHA-256 updater (`LIUBENDOU_UPDATE_URL`) are strictly opt-in and disabled until you explicitly configure your own URL.
 
-#### 2. Why are features like Dynamic Island or the Lyric Stage on the roadmap instead of in `v0.5.0`?
-They are being released incrementally (`v0.6.0` → `v0.9.x`) so each milestone remains small, verifiable, and easy to review. Star/Watch the repo to follow each release.
+#### 2. How do I instantly hide all overlays or restore my desktop wallpaper?
+Press the global boss key **`Ctrl+Shift+H`** at any time to immediately hide all companion windows and cleanly detach any `WorkerW` wallpaper layer.
 
 #### 3. Can I replace the Maltese sprite or use Ollama instead of a bundled GGUF?
 Yes. Open the in-app Settings dialog to point at any local Ollama or OpenAI-compatible API, or pack a 6-mood pet bundle matching [`public/pets/maltese/manifest.json`](./public/pets/maltese/manifest.json) and validate it with `python3 scripts/liubendou_cli.py --json --yes validate-pet <path>`.

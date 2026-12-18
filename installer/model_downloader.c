@@ -224,14 +224,14 @@ static DWORD WINAPI download_thread(LPVOID param) {
             : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
 
         HINTERNET hSession = WinHttpOpen(
-            L"LiubendouSetup/0.5.0",
+            L"LiubendouSetup/0.9.1",
             access_type,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
             0);
         if (!hSession) {
             hSession = WinHttpOpen(
-                L"LiubendouSetup/0.5.0",
+                L"LiubendouSetup/0.9.1",
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                 WINHTTP_NO_PROXY_NAME,
                 WINHTTP_NO_PROXY_BYPASS,

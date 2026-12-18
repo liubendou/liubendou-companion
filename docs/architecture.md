@@ -1,26 +1,26 @@
-# Architecture Overview (`v0.5.0`)
+# Architecture Overview (`v0.9.1`)
 
-Liubendou Companion (`v0.5.0`) is a multi-window (`main` + transparent `peek` + transparent `note`) **Tauri 2 (Rust)** + **React 19 (TypeScript, Vite 6, Tailwind CSS v4)** application plus an optional **Win32/NSIS** installer (`10,709` lines total across Rust, TS/TSX, CSS, and C).
+Liubendou Companion (`v0.9.1`) is an **8-window** **Tauri 2 (Rust)** + **React 19 (TypeScript, Vite 6, Tailwind CSS v4)** Windows desktop application with an optional self-hostable **Python** E2E relay, mobile **PWA** pager, and **Win32/NSIS** installer (`27,717` lines total across Rust, TS/TSX, CSS, Python, and C).
 
-## Frontend (`src/`)
-- `main.tsx` / `App.tsx`: Routes `index.html?mode=peek` to `PeekOverlay`, `index.html?mode=note` to `StickyNoteOverlay`, and default mode to the frameless draggable `420×680` companion shell (live heartbeat bar, interrogation vignette & countdown banner, creeping ribbons, 5-minute fake-block bar with ghost typing & `beg_forgive`, prop box with timed buffs, 10 s stare game trigger, deleted-draft & live taboo detection, opt-in clipboard toggle, active-window pill, milestone progress strip & replay gallery, mini-pet mode, 7-hormone bar panel, accessory wardrobe, chat view, `PetSoundEngine` hooks, and optional OpenAI-compatible endpoint settings).
-- `components/StickyNoteOverlay.tsx`: Transparent `276×244` top-right sticky note & 3-style doodle overlay (`doodle_heart`, `doodle_news`, `doodle_deed`) with wax-seal drag handle and tear-off animation.
-- `components/StareGameOverlay.tsx`: 10-second cursor-hold stare contract mini-game awarding Truth Serum (`真话契约`) or applying a 3-minute `stamp_penalty`.
-- `components/CreepingRibbons.tsx`: Non-blocking 4-corner crimson SVG ribbons triggered by high cortisol, lemon overload, or interrogation.
-- `components/PeekOverlay.tsx`: Transparent `276×156` right-edge peeking overlay with spring slide-in, hover-to-catch shy dodge, click-to-open-main, and 11 s auto-hide.
-- `components/HeartbeatBar.tsx`: Animated SVG ECG waveform and live BPM readout (`66`–`148` bpm) synced to `HormoneState::heart_rate_bpm()`.
-- `components/ChatBubble.tsx`: Dual-track reply bubble supporting hold-to-peek `<os>` inner monologue (with heartbeat SFX trigger and per-message `bpmAtTime`).
-- `components/MilestoneCinemaModal.tsx`: GSAP character-reveal + `canvas-confetti` ceremony modal and catalog for `1,000` / `10,000` / `100,000`-message milestones.
-- `pet/`: Pluggable `PetRenderer` interface (`types.ts`), `MaltesePetRenderer.ts` (60 fps spring physics, gaze tracking, pat/poke hit zones, throwable tennis ball), `accessories.ts` (6 dynamic accessories), `soundFx.ts`, `DefaultKuroiPet.ts`, and `CustomPetAdapter.ts`.
+## 8-Window Routing & Lazy Sub-Windows (`src/main.tsx`)
+`src/main.tsx` routes `index.html?mode=<mode>` to 8 independent window modes; the 4 heavier secondary windows are `React.lazy()` code-split chunks wrapped in `SubWindowErrorBoundary`:
+- `main` (`App.tsx`): Frameless draggable `420×680` companion shell, 7-hormone panel, live ECG heartbeat bar, prop box, 10 s stare game, creeping ribbons, 36-stage secret exchange, 5-tab secret vault drawer, desk-lamp rain co-presence, dark attic room (`HisRoomView`), star map, dreams & time capsules, magic drag-and-drop, and settings.
+- `peek` (`PeekOverlay.tsx`): Transparent `276×156` right-edge peeking overlay.
+- `note` (`StickyNoteOverlay.tsx`): Transparent `276×244` handwritten & 3-style doodle sticky notes with wax-seal drag handle.
+- `roamer` (`RoamerOverlay.tsx`): Transparent `320×210` physics desktop pet hopping across visible Windows app titlebars.
+- `stage` (`src/stage/MusicStageApp.tsx`, lazy `18.77 kB` gzip): 4-theme audio-reactive Music Lyric Stage (**Fume**, **Lumière**, **Monet**, **Classic**), LRC sync, song memory imprints, confession PV, native audio drag-and-drop, and reversible `WorkerW` wallpaper.
+- `island` (`DynamicIslandOverlay.tsx`, lazy `3.08 kB` gzip): Top-center Dynamic Island pill for notifications, live track, and mood pulse.
+- `prank` (`PrankOverlay.tsx`, lazy `3.57 kB` gzip): 4-level non-destructive desktop pranks + global boss key (`Ctrl+Shift+H`).
+- `wallpaper` (`RoomWallpaperView.tsx`, lazy `2.13 kB` gzip): Reversible `WorkerW` live attic wallpaper.
 
-## Rust Backend (`src-tauri/src/`)
-- `main.rs` / `lib.rs`: Tauri setup (`main`, `peek`, and `note` windows), system tray (Show / 24 h Calm / Quit), 10 s fast tick (opt-in clipboard tease + buff expiration & cider sober-up denial) + 30 s background loop (hormone decay, local foreground window awareness, right-edge `peek` trigger, AFK `>= 12 min` sticky-note trigger, SQLite activity log, `hormones-updated` & `proactive-ping` events), and 23 IPC commands (`bootstrap_state`, `get_engine_status`, `get_llm_config`, `set_llm_config`, `send_message`, `touch_pet`, `beg_forgive`, `set_fourth_wall`, `set_clipboard_peek`, `use_item`, `release_corner`, `resolve_stare_game`, `report_deleted_draft`, `trigger_peek_now`, `get_pending_peek`, `dismiss_peek`, `trigger_note_now`, `trigger_doodle_now`, `get_active_note`, `tear_sticky_note`, `hide_main`, `enter_calm`, `quit_app`).
-- `sidecar.rs`: Manages `llama-server.exe` on `127.0.0.1` with automatic Vulkan GPU detection and CPU fallback.
-- `llm.rs` / `persona.rs`: Prompt assembly, anti-repetition sampling, and `[mood]` + `<os>...</os>` parsing.
-- `emotion.rs`: 7-hormone slow-variable state machine (dopamine, oxytocin, serotonin, cortisol, adrenaline, endorphin, melatonin), live `heart_rate_bpm()` (`66`–`148`), jealous interrogation state machine, cold-war lock, gain-loss coaxing breakthrough, window-activity modifiers, and context-aware `try_proactive_ping()`.
-- `memory.rs`: Bundled SQLite (`rusqlite`) persistence with automatic backup to the user's `Documents/LiubendouArchive`, plus `1,000` / `10,000` / `100,000`-message milestone tracking (`load_unlocked_milestones`, `check_and_unlock_milestone`).
-- `window_watch.rs`: Read-only Windows foreground window title inspection & local classification (`social`, `game`, `video`, `music`, `work`, `late_night`, `other`), plus hardware RAM helpers for selecting low-RAM inference defaults.
+## Rust Backend (`src-tauri/src/` — 18 files, `13,478` lines)
+- `main.rs` / `lib.rs`: Async WebView2 window creation (`wry#583` safe), system tray, global `Ctrl+Shift+H` boss key, background ticks (10 s fast tick + 30 s hormone/window/peek/note tick + LLM auto-sleep), and Tauri IPC command registry.
+- `sidecar.rs` / `llm.rs` / `persona.rs`: Embedded `llama-server.exe` on `127.0.0.1` (Vulkan + CPU fallback + idle auto-sleep), prompt assembly, anti-repetition sampling, and `[mood]` + `<os>...</os>` parsing.
+- `emotion.rs` / `window_watch.rs` / `memory.rs` / `memory_v7.rs` / `dream.rs` / `secrets_36.rs`: 7-hormone state machine, live BPM, interrogation/cold-war/coaxing, strictly local foreground window & opt-in memory-only clipboard filter, bundled SQLite (`rusqlite`) + `Documents/LiubendouArchive` backup, 36-stage secret exchange, star map, subconscious dreams, and time capsules.
+- `roamer.rs` / `music.rs` / `desktop.rs`: Titlebar physics loop, audio-reactive lyric stage + `WorkerW` wallpaper + Windows autostart, and 4-level desktop pranks + Dynamic Island + magic drop handlers.
+- `crypto.rs` / `sync.rs` / `v7_commands.rs` / `updater.rs`: Pure-Rust RFC 8439 ChaCha20-Poly1305 AEAD + PBKDF2-SHA256 E2E mobile pager sync (opt-in via `LIUBENDOU_RELAY_URL`) and SHA-256 verified updater (opt-in via `LIUBENDOU_UPDATE_URL`).
 
-## Windows Installer (`installer/`)
-- `model_downloader.c` & `app_icon.rc`: Native Win32/WinHTTP GUI downloader (`ModelDownloader.exe`) with manual `301`–`308` redirect handling, `.part` resume, 3 public mirror channels, and exact byte-size + `GGUF` magic verification.
-- `liubendou-setup-official.nsi`: Password-free Unicode NSIS 64-bit installer (reuses existing valid model or copies a colocated `.gguf` before invoking `ModelDownloader.exe`).
+## Optional Relay, Mobile Pager & Windows Installer
+- `server/liubendou_relay.py` (`394` lines): Zero-dependency Python stdlib E2E ciphertext relay.
+- `public-web/pager/`: Mobile PWA pager using WebCrypto ChaCha20-Poly1305.
+- `installer/`: Native Win32/WinHTTP resumable GGUF downloader (`model_downloader.c`, `521` lines) and password-free Unicode NSIS 64-bit installer (`liubendou-setup-official.nsi`).

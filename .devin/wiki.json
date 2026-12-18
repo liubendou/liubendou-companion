@@ -1,12 +1,13 @@
 {
   "repo_notes": [
     {
-      "content": "Liubendou Companion v0.5.0 (AGPL-3.0-only, 10,709 LOC) is a local-first Windows Tauri 2 + React 19 AI desktop companion with sticky-note & doodle overlays, 10 s stare contract, creeping ribbons, interactive prop box, deleted-draft & opt-in clipboard reactions, right-edge peeking overlay, 5-minute fake-block easter egg, live ECG heartbeat bar, local foreground window awareness, resumable Win32 GGUF downloader, password-free NSIS installer, and milestone cinema. Additional features are planned incrementally across v0.6.0–v0.9.x."
+      "content": "Liubendou Companion v0.9.1 (AGPL-3.0-only, 27,717 LOC) is the complete 8-window local-first Windows Tauri 2 + React 19 AI desktop companion: offline 4B llama.cpp sidecar with idle auto-sleep, 7-hormone state machine, live ECG heartbeat bar, 36-stage secret exchange & vault drawer, dark attic room, physics desktop roamer, 4-theme audio-reactive Music Lyric Stage, Dynamic Island, 4-level desktop pranks with Ctrl+Shift+H boss key, reversible WorkerW live attic wallpaper, opt-in ChaCha20-Poly1305 E2E mobile pager PWA + self-hostable Python relay, and password-free NSIS installer."
     }
   ],
   "pages": [
-    { "title": "Overview & Quickstart", "purpose": "How to clone, verify with liubendou_cli.py, add a 4B GGUF or Ollama URL, and run v0.5.0." },
-    { "title": "Core Architecture", "purpose": "Multi-window Tauri 2 shell (main + peek + note), 23 IPC commands, sidecar.rs, emotion.rs, HeartbeatBar, PeekOverlay, StickyNoteOverlay, StareGameOverlay, CreepingRibbons, window_watch.rs, memory.rs milestones, and MilestoneCinemaModal." },
+    { "title": "Overview & Quickstart", "purpose": "How to clone, verify with liubendou_cli.py, add a 4B GGUF or Ollama URL, and run v0.9.1." },
+    { "title": "8-Window Architecture", "purpose": "Tauri 2 async window creation (wry#583), SubWindowErrorBoundary, main/peek/note/roamer/stage/island/prank/wallpaper windows, sidecar.rs, emotion.rs, music.rs, desktop.rs, and memory_v7.rs." },
+    { "title": "Opt-In E2E Mobile Pager & Relay", "purpose": "Pure-Rust + WebCrypto ChaCha20-Poly1305 AEAD pager (crypto.rs, sync.rs, server/liubendou_relay.py, public-web/pager/)." },
     { "title": "Windows Installer & Downloader", "purpose": "Password-free NSIS script and native Win32/WinHTTP resumable GGUF downloader (installer/)." },
     { "title": "Pluggable Pet Renderer", "purpose": "MaltesePetRenderer, 6-mood manifest.json schema, accessories, and custom pet packs." }
   ]
