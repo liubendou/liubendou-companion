@@ -2,6 +2,15 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.9.0] — 2026-12-18 (Desktop Pranks, Dynamic Island, Live Attic Wallpaper & 8-Window Architecture)
+
+### Added
+- **Full 8-window desktop symbiosis (`src-tauri/src/desktop.rs`, `lib.rs`, `App.tsx`)**: connects `main`, `peek`, `note`, `roamer`, `stage`, `island`, `prank`, and `wallpaper` windows with lazy-loaded frontend chunks.
+- **4-level desktop pranks (`PrankOverlay.tsx`)**: playful non-destructive desktop overlays (pawprints, ribbon lockdown, love-letter spam, attention hijack) plus global panic / boss key (`Ctrl+Shift+H`) to instantly hide all windows and restore wallpaper cleanly.
+- **Top-center Dynamic Island (`DynamicIslandOverlay.tsx`)**: compact pill for background notifications, live music track, mood pulse, and quick focus.
+- **Live Attic Wallpaper (`RoomWallpaperView.tsx`)**: reversible `WorkerW` ambient attic desktop wallpaper synced with time-of-day lighting and mood.
+- **Magic drag-and-drop**: drop images (Polaroid framing), text/documents (companion reading), or audio files directly into the companion window.
+
 ## [0.8.0] — 2026-12-18 (Music Lyric Stage & Reversible WorkerW Wallpaper)
 
 ### Added

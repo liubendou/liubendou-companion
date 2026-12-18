@@ -1,6 +1,6 @@
 {
   "name": "liubendou-companion",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Local-first Windows AI desktop companion built with Tauri 2, React 19, and llama.cpp (4B GGUF). Features a 6-mood watercolor Maltese sprite, 6 accessories, 7-hormone emotion engine, live heartbeat bar, foreground window awareness, edge-peeking & sticky-note overlays, prop box, 10s stare game, creeping ribbons, deleted-draft & opt-in clipboard reactions, <os> inner monologue, milestone cinema, password-free NSIS installer, and offline SQLite memory.",
   "license": "AGPL-3.0-only",
   "author": "liubendou <liubendou@users.noreply.github.com>",
