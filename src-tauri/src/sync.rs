@@ -190,16 +190,18 @@ pub async fn sync_soul_now(app: &AppHandle) -> Result<SyncResult, String> {
     }
     if let Ok(parsed) = resp.json::<SyncGetResp>().await {
         if parsed.exists && !parsed.blob.is_empty() {
-            if let Some(plain) = open_b64(&key, &parsed.blob) {
-                if let Ok(bundle) = serde_json::from_slice::<SyncBundle>(&plain) {
-                    let st = app.state::<AppState>();
-                    let mut h = st.hormones.lock().unwrap();
-                    let db = st.db.lock().unwrap();
-                    let (m, other) = db.import_sync_bundle(&bundle, &mut h);
-                    merged_count = m;
-                    from_other = other;
-                }
-            }
+            let plain = open_b64(&key, &parsed.blob).ok_or_else(|| {
+                "远端存在不同暗号或旧版格式的加密存档，为保护远端记忆已中止覆盖".to_string()
+            })?;
+            let bundle = serde_json::from_slice::<SyncBundle>(&plain).map_err(|_| {
+                "远端加密快照结构无法解析，已中止覆盖".to_string()
+            })?;
+            let st = app.state::<AppState>();
+            let mut h = st.hormones.lock().unwrap();
+            let db = st.db.lock().unwrap();
+            let (m, other) = db.import_sync_bundle(&bundle, &mut h);
+            merged_count = m;
+            from_other = other;
         }
     }
 

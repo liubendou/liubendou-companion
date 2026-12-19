@@ -60,13 +60,16 @@ def cmd_validate_pet(args: argparse.Namespace) -> int:
         if field not in data:
             errors.append(f"Missing required field: {field}")
     moods = data.get("moods") or {}
-    base_dir = manifest_path.parent
+    base_dir = manifest_path.parent.resolve()
     for m in REQUIRED_MOODS:
         entry = moods.get(m)
-        if not isinstance(entry, dict) or not entry.get("file"):
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not entry.get("file"):
             errors.append(f"Missing mood entry: {m}")
             continue
-        f_main = base_dir / entry["file"]
+        f_main = (base_dir / entry["file"]).resolve()
+        if not f_main.is_relative_to(base_dir):
+            errors.append(f"Unsafe path traversal in mood '{m}': {entry['file']}")
+            continue
         if not f_main.is_file():
             errors.append(f"Missing asset file for mood '{m}': {f_main.name}")
     ok = len(errors) == 0

@@ -30,6 +30,8 @@ export const StareGameOverlay: React.FC<StareGameOverlayProps> = ({
   const [drift, setDrift] = useState({ x: 0, y: 0 });
   const insideRef = useRef(false);
   const doneRef = useRef(false);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   useEffect(() => {
     if (!open) {
@@ -56,7 +58,7 @@ export const StareGameOverlay: React.FC<StareGameOverlayProps> = ({
         if (graceMs >= 420) {
           doneRef.current = true;
           window.clearInterval(timer);
-          onFinish(false);
+          onFinishRef.current(false);
         }
         return;
       }
@@ -73,11 +75,11 @@ export const StareGameOverlay: React.FC<StareGameOverlayProps> = ({
       if (sec >= TARGET_SEC) {
         doneRef.current = true;
         window.clearInterval(timer);
-        onFinish(true);
+        onFinishRef.current(true);
       }
     }, 45);
     return () => window.clearInterval(timer);
-  }, [open, started, onFinish]);
+  }, [open, started]);
 
   const progress = Math.min(1, elapsed / TARGET_SEC);
   const tauntIdx = !started
@@ -85,10 +87,10 @@ export const StareGameOverlay: React.FC<StareGameOverlayProps> = ({
     : Math.min(TAUNTS.length - 1, 1 + Math.floor(progress * (TAUNTS.length - 1)));
   const sprite =
     progress > 0.72
-      ? "./pets/maltese/shy.png"
+      ? "./pets/maltese/shy.webp"
       : progress > 0.35
-        ? "./pets/maltese/yandere.png"
-        : "./pets/maltese/tsundere.png";
+        ? "./pets/maltese/yandere.webp"
+        : "./pets/maltese/tsundere.webp";
   const circ = 2 * Math.PI * 52;
 
   return (

@@ -485,6 +485,18 @@ pub async fn fetch_song_lyrics(
     title: String,
     artist: String,
 ) -> Result<LyricResult, String> {
+    let raw_track = state.media.lock().unwrap().track.clone().unwrap_or_default();
+    for vsrc in ["· PotPlayer", "· B站", "· YouTube", "· 爱奇艺", "· 腾讯视频"] {
+        if raw_track.contains(vsrc) || title.contains(vsrc) {
+            return Ok(LyricResult {
+                track_key: String::new(),
+                lrc_text: String::new(),
+                cover_url: String::new(),
+                source: "video-skip".to_string(),
+            });
+        }
+    }
+
     let (t, a) = if artist.trim().is_empty() {
         split_title_artist(&title)
     } else {

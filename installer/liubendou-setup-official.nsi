@@ -30,7 +30,8 @@ SetCompressor /SOLID lzma
 !define MUI_ICON "..\src-tauri\icons\icon.ico"
 !define MUI_UNICON "..\src-tauri\icons\icon.ico"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchAsDesktopUser
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP_NAME}"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -51,6 +52,10 @@ VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "CompanyName" "Liubendou"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "Copyright (C) 2026 Liubendou"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "0.9.1.0"
 
+Function LaunchAsDesktopUser
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_EXE}"'
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "${APP_NAME} 需要 64 位 Windows 10 或 Windows 11 系统。"
@@ -64,7 +69,6 @@ Section "${APP_NAME} 主程序与核心组件（必选）" SecCore
   SetRegView 64
 
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}" /T'
-  nsExec::ExecToLog 'taskkill /F /IM "llama-server.exe" /T'
   Sleep 800
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}" /T'
 
@@ -143,7 +147,6 @@ FunctionEnd
 Section "Uninstall"
   SetRegView 64
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}" /T'
-  nsExec::ExecToLog 'taskkill /F /IM "llama-server.exe" /T'
   Sleep 800
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}" /T'
 

@@ -223,15 +223,16 @@ pub fn spawn_update_push_listener(app: AppHandle) {
             match conn {
                 Ok(mut resp) if resp.status().is_success() => {
                     backoff_sec = 5;
-                    let mut buf = String::new();
+                    let mut byte_buf: Vec<u8> = Vec::with_capacity(512);
                     let mut cur_event = String::new();
                     loop {
                         match tokio::time::timeout(Duration::from_secs(120), resp.chunk()).await {
                             Ok(Ok(Some(bytes))) => {
-                                buf.push_str(&String::from_utf8_lossy(&bytes));
-                                while let Some(nl) = buf.find('\n') {
-                                    let line = buf[..nl].trim_end_matches('\r').to_string();
-                                    buf.drain(..=nl);
+                                byte_buf.extend_from_slice(&bytes);
+                                while let Some(nl) = byte_buf.iter().position(|&b| b == b'\n') {
+                                    let raw_line: Vec<u8> = byte_buf.drain(..=nl).collect();
+                                    let line_str = String::from_utf8_lossy(&raw_line);
+                                    let line = line_str.trim_end_matches(['\r', '\n']);
                                     if let Some(ev) = line.strip_prefix("event:") {
                                         cur_event = ev.trim().to_string();
                                     } else if let Some(data) = line.strip_prefix("data:") {
@@ -310,10 +311,22 @@ pub async fn download_and_install(
         return Err(format!("下载返回 HTTP {}", resp.status()));
     }
 
+    let ver_clean = info.latest_version.trim();
+    if ver_clean.is_empty()
+        || ver_clean.len() > 24
+        || !ver_clean.chars().all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return Err("更新版本号格式非法，已拒绝下载".to_string());
+    }
+    let expected_sha = info.sha256.trim();
+    if expected_sha.len() != 64 || !expected_sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("更新清单缺少有效的 64 位 SHA-256 校验值，已拒绝下载".to_string());
+    }
+
     let total = resp.content_length().unwrap_or(info.size);
     let out_path: PathBuf = std::env::temp_dir().join(format!(
         "liubendou_update_{}_{}.exe",
-        info.channel, info.latest_version
+        info.channel, ver_clean
     ));
     let mut file =
         std::fs::File::create(&out_path).map_err(|e| format!("无法创建临时更新文件: {}", e))?;
@@ -364,7 +377,7 @@ pub async fn download_and_install(
     );
 
     let digest = hasher.finalize_hex();
-    if !info.sha256.trim().is_empty() && !digest.eq_ignore_ascii_case(info.sha256.trim()) {
+    if !digest.eq_ignore_ascii_case(expected_sha) {
         let _ = std::fs::remove_file(&out_path);
         return Err("更新包 SHA-256 校验未通过，已自动拦截删除".to_string());
     }
@@ -373,14 +386,40 @@ pub async fn download_and_install(
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let path_str = out_path.to_string_lossy().to_string();
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path_str])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("启动安装程序失败: {}", e))?;
+        use std::os::windows::ffi::OsStrExt;
+
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+
+        const SW_SHOWNORMAL: i32 = 1;
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let file_w: Vec<u16> = out_path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                file_w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if rc <= 32 {
+            return Err(format!("启动安装程序失败（ShellExecuteW={}）", rc));
+        }
     }
 
     #[cfg(not(target_os = "windows"))]

@@ -3,7 +3,7 @@
 (function (root) {
   "use strict";
 
-  const PBKDF2_ITERS = 60000;
+  const PBKDF2_ITERS = 120000;
   const SHA_K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -92,11 +92,55 @@
     return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   }
 
+  function fromHex(hex) {
+    if (!hex || hex.length % 2 !== 0) return null;
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) {
+      const v = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+      if (Number.isNaN(v)) return null;
+      out[i] = v;
+    }
+    return out;
+  }
+
+  function finishDeriveFromMaster(master) {
+    const mailboxId = toHex(hmacSha256(master, encUtf8("lbd-mailbox-id-v2"))).slice(0, 32);
+    const key = hmacSha256(master, encUtf8("lbd-aead-key-v2"));
+    const sseChannel = toHex(sha256(encUtf8("lbd-sse-chan-v2:" + mailboxId))).slice(0, 32);
+    return { mailboxId, key, sseChannel };
+  }
+
   function deriveCredentials(passphrase) {
     const clean = passphrase.trim();
-    const mailboxId = toHex(sha256(encUtf8("lbd-mailbox-v1:" + clean))).slice(0, 32);
-    const key = pbkdf2(encUtf8(clean), encUtf8("lbd-enc-v1:" + mailboxId), PBKDF2_ITERS);
-    return { mailboxId, key };
+    const master = pbkdf2(encUtf8(clean), encUtf8("lbd-soul-master-v2"), PBKDF2_ITERS);
+    return finishDeriveFromMaster(master);
+  }
+
+  async function deriveCredentialsAsync(passphrase) {
+    const clean = passphrase.trim();
+    if (typeof crypto !== "undefined" && crypto.subtle) {
+      try {
+        const baseKey = await crypto.subtle.importKey(
+          "raw",
+          encUtf8(clean),
+          { name: "PBKDF2" },
+          false,
+          ["deriveBits"]
+        );
+        const bits = await crypto.subtle.deriveBits(
+          {
+            name: "PBKDF2",
+            salt: encUtf8("lbd-soul-master-v2"),
+            iterations: PBKDF2_ITERS,
+            hash: "SHA-256",
+          },
+          baseKey,
+          256
+        );
+        return finishDeriveFromMaster(new Uint8Array(bits));
+      } catch {}
+    }
+    return deriveCredentials(clean);
   }
 
   function u32le(b, o) {
@@ -227,9 +271,11 @@
 
   function randBytes(n) {
     const b = new Uint8Array(n);
-    if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(b);
-    else for (let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
-    return b;
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      crypto.getRandomValues(b);
+      return b;
+    }
+    throw new Error("当前浏览器环境缺少密码学安全随机数生成器 (CSPRNG)，已拒绝生成加密 Nonce");
   }
 
   const AAD = encUtf8("lbd-v1");
@@ -254,7 +300,7 @@
     try { return JSON.parse(decUtf8(pt)); } catch { return null; }
   }
 
-  const api = { deriveCredentials, sealJson, openJson, aeadEncrypt, aeadDecrypt, toHex, b64uEnc, b64uDec, sha256 };
+  const api = { deriveCredentials, deriveCredentialsAsync, sealJson, openJson, aeadEncrypt, aeadDecrypt, toHex, fromHex, b64uEnc, b64uDec, sha256 };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.LbdCrypto = api;
 })(typeof globalThis !== "undefined" ? globalThis : window);

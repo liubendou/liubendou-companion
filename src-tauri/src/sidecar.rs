@@ -16,6 +16,88 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+#[cfg(target_os = "windows")]
+mod win_job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_op: u64,
+        write_op: u64,
+        other_op: u64,
+        read_bytes: u64,
+        write_bytes: u64,
+        other_bytes: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(
+            h_job: *mut c_void,
+            job_object_info_class: i32,
+            lp_job_object_info: *const c_void,
+            cb_job_object_info_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+    }
+
+    /// 绑定内核级 Job Object（父进程异常崩溃/abort/任务管理器强杀时，Windows 内核自动回收 llama-server.exe，零显存残留）
+    pub fn attach_kill_on_close(child: &Child) {
+        static JOB_HANDLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let job = *JOB_HANDLE.get_or_init(|| unsafe {
+            let h = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if !h.is_null() {
+                let mut info = JobObjectExtendedLimitInformation::default();
+                info.basic_limit_information.limit_flags = 0x00002000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                let _ = SetInformationJobObject(
+                    h,
+                    9, // JobObjectExtendedLimitInformation
+                    &info as *const _ as *const c_void,
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                );
+            }
+            h as usize
+        });
+        if job != 0 {
+            unsafe {
+                let _ = AssignProcessToJobObject(
+                    job as *mut c_void,
+                    child.as_raw_handle() as *mut c_void,
+                );
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EngineStatus {
     pub state: String,       // "starting" | "ready" | "sleeping" | "fallback" | "error"
@@ -62,6 +144,7 @@ impl BackendProfile {
 struct LaunchPaths {
     bin: PathBuf,
     model: PathBuf,
+    mmproj: Option<PathBuf>,
     log_path: PathBuf,
     model_name: String,
     verified_profile: Option<BackendProfile>,
@@ -118,6 +201,15 @@ impl EmbeddedLlmManager {
         self.status.lock().unwrap().state == "ready"
     }
 
+    pub fn has_vision_mmproj(&self) -> bool {
+        self.launch_paths
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|p| p.mmproj.as_ref())
+            .is_some()
+    }
+
     pub fn get_status(&self) -> EngineStatus {
         self.status.lock().unwrap().clone()
     }
@@ -135,8 +227,10 @@ impl EmbeddedLlmManager {
         *self.status.lock().unwrap() = st;
     }
 
-    /// 查找内置的 llama-server 可执行文件和内置 GGUF 模型（优先从 exe 所在目录定位，兼容快捷方式/开机自启）
-    pub fn locate_embedded_assets(resource_dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    /// 查找内置的 llama-server 可执行文件、主 GGUF 模型与可选视觉 mmproj 模型
+    pub fn locate_embedded_assets(
+        resource_dir: &Path,
+    ) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
         let bin_name = if cfg!(target_os = "windows") {
             "llama-server.exe"
         } else {
@@ -167,18 +261,30 @@ impl EmbeddedLlmManager {
         let server_bin = bin_candidates.into_iter().find(|p| p.exists());
 
         let mut model_file = None;
+        let mut mmproj_file = None;
         for dir in model_dirs {
             if let Ok(entries) = std::fs::read_dir(&dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path
+                    let is_gguf = path
                         .extension()
                         .and_then(|e| e.to_str())
                         .map(|e| e.eq_ignore_ascii_case("gguf"))
-                        .unwrap_or(false)
-                    {
+                        .unwrap_or(false);
+                    if !is_gguf {
+                        continue;
+                    }
+                    let fname_lower = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if fname_lower.contains("mmproj") {
+                        if mmproj_file.is_none() {
+                            mmproj_file = Some(path);
+                        }
+                    } else if model_file.is_none() {
                         model_file = Some(path);
-                        break;
                     }
                 }
             }
@@ -187,7 +293,7 @@ impl EmbeddedLlmManager {
             }
         }
 
-        (server_bin, model_file)
+        (server_bin, model_file, mmproj_file)
     }
 
     fn pick_free_port() -> u16 {
@@ -206,6 +312,7 @@ impl EmbeddedLlmManager {
     fn spawn_server(
         bin: &Path,
         model: &Path,
+        mmproj: Option<&Path>,
         port: u16,
         profile: BackendProfile,
         log_path: Option<&Path>,
@@ -219,15 +326,17 @@ impl EmbeddedLlmManager {
             cmd.current_dir(bin_dir);
         }
 
-        // Qwen3.5 混合 Gated DeltaNet 架构防乱码关键参数：
-        // 1) 禁用 -ctk q8_0 -ctv q8_0（KV 量化会隐式强开 flash_attn 并诱发部分 Windows 驱动 DeltaNet 状态崩坏）
-        // 2) 显式 -fa off + -sm none（单卡独占，杜绝独显+核显跨卡切分乱码）
+        // Qwen3.5 混合 Gated DeltaNet 架构（仅 8 层全注意力，每 1024 token KV 仅占 32MB）：
+        // 8GB 机型安全升级为 3072 上下文，彻底避免多轮长对话触发 HTTP 400 上下文溢出
         let low_ram = crate::window_watch::is_low_ram_machine();
-        let ctx_len = if low_ram { "2048" } else { "4096" };
+        let ctx_len = if low_ram { "3072" } else { "4096" };
 
         cmd.arg("-m")
-            .arg(model)
-            .arg("--host")
+            .arg(model);
+        if let Some(mp) = mmproj {
+            cmd.arg("--mmproj").arg(mp);
+        }
+        cmd.arg("--host")
             .arg("127.0.0.1")
             .arg("--port")
             .arg(port.to_string())
@@ -282,7 +391,10 @@ impl EmbeddedLlmManager {
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        cmd.spawn()
+        let child = cmd.spawn()?;
+        #[cfg(target_os = "windows")]
+        win_job::attach_kill_on_close(&child);
+        Ok(child)
     }
 
     /// 真实中文吐字金丝雀自检：
@@ -349,7 +461,8 @@ impl EmbeddedLlmManager {
     /// 三级全 Windows 硬件自适应启动 + 实测中文吐字金丝雀自检：
     /// 1) Vulkan 安全加速 -> 2) Vulkan 纯 FP32 高精度 -> 3) 纯 CPU 绝对稳定模式
     pub async fn start_auto(&self, resource_dir: PathBuf, data_dir: PathBuf) {
-        let (bin_opt, model_opt) = Self::locate_embedded_assets(&resource_dir);
+        let _guard = self.wake_lock.lock().await;
+        let (bin_opt, model_opt, mmproj_opt) = Self::locate_embedded_assets(&resource_dir);
         let (Some(bin), Some(model)) = (bin_opt, model_opt) else {
             self.set_status(EngineStatus {
                 state: "fallback".to_string(),
@@ -373,6 +486,7 @@ impl EmbeddedLlmManager {
         *self.launch_paths.lock().unwrap() = Some(LaunchPaths {
             bin: bin.clone(),
             model: model.clone(),
+            mmproj: mmproj_opt.clone(),
             log_path: log_path.clone(),
             model_name: model_name.clone(),
             verified_profile: None,
@@ -386,7 +500,15 @@ impl EmbeddedLlmManager {
 
         for profile in profiles {
             if self
-                .try_launch_profile(&bin, &model, &model_name, &log_path, profile, false)
+                .try_launch_profile(
+                    &bin,
+                    &model,
+                    mmproj_opt.as_deref(),
+                    &model_name,
+                    &log_path,
+                    profile,
+                    false,
+                )
                 .await
             {
                 if let Some(lp) = self.launch_paths.lock().unwrap().as_mut() {
@@ -442,18 +564,27 @@ impl EmbeddedLlmManager {
                 (
                     p.bin.clone(),
                     p.model.clone(),
+                    p.mmproj.clone(),
                     p.model_name.clone(),
                     p.log_path.clone(),
                     p.verified_profile,
                 )
             })
         };
-        let Some((bin, model, model_name, log_path, verified)) = info else {
+        let Some((bin, model, mmproj, model_name, log_path, verified)) = info else {
             return false;
         };
         if let Some(prof) = verified {
             if self
-                .try_launch_profile(&bin, &model, &model_name, &log_path, prof, true)
+                .try_launch_profile(
+                    &bin,
+                    &model,
+                    mmproj.as_deref(),
+                    &model_name,
+                    &log_path,
+                    prof,
+                    true,
+                )
                 .await
             {
                 return true;
@@ -465,7 +596,15 @@ impl EmbeddedLlmManager {
             BackendProfile::Cpu,
         ] {
             if self
-                .try_launch_profile(&bin, &model, &model_name, &log_path, prof, false)
+                .try_launch_profile(
+                    &bin,
+                    &model,
+                    mmproj.as_deref(),
+                    &model_name,
+                    &log_path,
+                    prof,
+                    false,
+                )
                 .await
             {
                 if let Some(lp) = self.launch_paths.lock().unwrap().as_mut() {
@@ -481,6 +620,7 @@ impl EmbeddedLlmManager {
         &self,
         bin: &Path,
         model: &Path,
+        mmproj: Option<&Path>,
         model_name: &str,
         log_path: &Path,
         profile: BackendProfile,
@@ -498,7 +638,7 @@ impl EmbeddedLlmManager {
             total_ram_mb: self.total_ram_mb,
         });
 
-        let Ok(child) = Self::spawn_server(bin, model, port, profile, Some(log_path)) else {
+        let Ok(child) = Self::spawn_server(bin, model, mmproj, port, profile, Some(log_path)) else {
             return false;
         };
         *self.child.lock().unwrap() = Some(child);
@@ -542,8 +682,9 @@ impl EmbeddedLlmManager {
         false
     }
 
-    /// 运行期自动自愈：若 GPU 模式下某次长对话突发显卡驱动精度异常，自动热切换到纯 CPU 模式
+    /// 运行期自动自愈：若 GPU 模式下某次长对话突发显卡驱动精度异常，自动热切换到纯 CPU 模式并持久化记录
     pub async fn force_cpu_fallback(&self) -> bool {
+        let _guard = self.wake_lock.lock().await;
         {
             let st = self.status.lock().unwrap();
             if st.backend == "cpu" {
@@ -556,16 +697,32 @@ impl EmbeddedLlmManager {
                 (
                     p.bin.clone(),
                     p.model.clone(),
+                    p.mmproj.clone(),
                     p.model_name.clone(),
                     p.log_path.clone(),
                 )
             })
         };
-        let Some((bin, model, model_name, log_path)) = paths else {
+        let Some((bin, model, mmproj, model_name, log_path)) = paths else {
             return false;
         };
-        self.try_launch_profile(&bin, &model, &model_name, &log_path, BackendProfile::Cpu, false)
-            .await
+        let ok = self
+            .try_launch_profile(
+                &bin,
+                &model,
+                mmproj.as_deref(),
+                &model_name,
+                &log_path,
+                BackendProfile::Cpu,
+                false,
+            )
+            .await;
+        if ok {
+            if let Some(lp) = self.launch_paths.lock().unwrap().as_mut() {
+                lp.verified_profile = Some(BackendProfile::Cpu);
+            }
+        }
+        ok
     }
 
     async fn wait_until_healthy(&self, port: u16, timeout: Duration) -> bool {
@@ -590,7 +747,17 @@ impl EmbeddedLlmManager {
 
             if let Ok(resp) = client.get(&url).send().await {
                 if resp.status().is_success() {
-                    return true;
+                    let body = resp.text().await.unwrap_or_default();
+                    let still_alive = self
+                        .child
+                        .lock()
+                        .unwrap()
+                        .as_mut()
+                        .map(|c| matches!(c.try_wait(), Ok(None)))
+                        .unwrap_or(false);
+                    if still_alive && body.contains("ok") {
+                        return true;
+                    }
                 }
             }
             tokio::time::sleep(Duration::from_millis(450)).await;

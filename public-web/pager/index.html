@@ -71,6 +71,8 @@
     const API = "../api";
     let creds = null;
     let lastId = 0;
+    let polling = false;
+    let activeEs = null;
     const seen = new Set();
     const $ = (id) => document.getElementById(id);
 
@@ -98,7 +100,8 @@
     }
 
     async function poll() {
-      if (!creds) return;
+      if (!creds || polling) return;
+      polling = true;
       try {
         const r = await fetch(`${API}/pager/${creds.mailboxId}?after=${lastId}`, { cache: "no-store" });
         if (!r.ok) return;
@@ -111,32 +114,68 @@
         $("dot").style.background = "#34d399";
       } catch {
         $("dot").style.background = "#fbbf24";
+      } finally {
+        polling = false;
+      }
+    }
+
+    function closeSSE() {
+      if (activeEs) {
+        try { activeEs.close(); } catch {}
+        activeEs = null;
       }
     }
 
     function connectSSE() {
+      closeSSE();
+      if (!creds) return;
       try {
-        const es = new EventSource(`${API}/events`);
-        es.addEventListener("mailbox", () => { void poll(); });
-        es.onerror = () => {};
+        const ch = creds.sseChannel || "";
+        activeEs = new EventSource(`${API}/events?ch=${encodeURIComponent(ch)}`);
+        activeEs.addEventListener("mailbox", () => { void poll(); });
+        activeEs.onerror = () => {};
       } catch {}
+    }
+
+    async function activateSession(derived) {
+      creds = derived;
+      try {
+        localStorage.removeItem("lbd_pager_pass");
+        sessionStorage.setItem("lbd_pager_session_v2", JSON.stringify({
+          mailboxId: derived.mailboxId,
+          keyHex: LbdCrypto.toHex(derived.key),
+          sseChannel: derived.sseChannel || ""
+        }));
+      } catch {}
+      $("lockScreen").style.display = "none";
+      $("chatScreen").style.display = "flex";
+      $("logoutBtn").style.display = "inline-block";
+      lastId = 0;
+      seen.clear();
+      $("list").innerHTML = "";
+      try {
+        const sr = await fetch(`${API}/sync/${derived.mailboxId}`, { cache: "no-store" });
+        if (sr.ok) {
+          const sd = await sr.json();
+          if (!sd.exists) {
+            $("statusBar").textContent = "提示：尚未检测到电脑端绑定此暗号，请确认与电脑端暗号完全一致";
+          } else {
+            $("statusBar").textContent = "端到端加密信道已核验连通 · 点六本豆气泡可偷看内心 OS";
+          }
+        }
+      } catch {}
+      await poll();
+      connectSSE();
     }
 
     async function unlock(pass) {
       $("unlockBtn").disabled = true;
-      $("unlockBtn").textContent = "正在本地派生密钥…";
-      await new Promise((r) => setTimeout(r, 30));
+      $("unlockBtn").textContent = "正在本地高强度派生密钥…";
+      await new Promise((r) => setTimeout(r, 20));
       try {
-        creds = LbdCrypto.deriveCredentials(pass);
-        localStorage.setItem("lbd_pager_pass", pass);
-        $("lockScreen").style.display = "none";
-        $("chatScreen").style.display = "flex";
-        $("logoutBtn").style.display = "inline-block";
-        lastId = 0;
-        seen.clear();
-        $("list").innerHTML = "";
-        await poll();
-        connectSSE();
+        const derived = await LbdCrypto.deriveCredentialsAsync(pass);
+        $("passInp").value = "";
+        await activateSession(derived);
       } finally {
         $("unlockBtn").disabled = false;
         $("unlockBtn").textContent = "连接加密信道";
@@ -155,7 +194,11 @@
     };
 
     $("logoutBtn").onclick = () => {
-      localStorage.removeItem("lbd_pager_pass");
+      closeSSE();
+      try {
+        localStorage.removeItem("lbd_pager_pass");
+        sessionStorage.removeItem("lbd_pager_session_v2");
+      } catch {}
       creds = null;
       $("chatScreen").style.display = "none";
       $("lockScreen").style.display = "flex";
@@ -168,8 +211,15 @@
       if (!text || !creds) return;
       $("msgInp").value = "";
       const now = new Date().toTimeString().slice(0, 5);
-      const cipher = LbdCrypto.sealJson(creds.key, { role: "user", text, ts: now });
-      $("statusBar").textContent = "已加密发送，等待家里电脑的六本豆回复…";
+      let cipher = "";
+      try {
+        cipher = LbdCrypto.sealJson(creds.key, { role: "user", text, ts: now });
+      } catch (err) {
+        $("msgInp").value = text;
+        $("statusBar").textContent = String(err);
+        return;
+      }
+      $("statusBar").textContent = "正在加密投递给家里的六本豆…";
       try {
         const r = await fetch(`${API}/pager/${creds.mailboxId}/send`, {
           method: "POST",
@@ -178,17 +228,38 @@
         });
         if (r.ok) {
           const d = await r.json();
-          if (d.id > lastId) lastId = d.id;
+          // 不直接跳变 lastId，先渲染本条并触发 poll 按序拉取并发回复，避免跳过电脑端刚发的消息
           appendMsg(d.id, { role: "user", text, ts: now });
+          $("statusBar").textContent = "已加密送达，等待家里电脑的六本豆回复…";
+          void poll();
+        } else {
+          $("msgInp").value = text;
+          $("dot").style.background = "#fbbf24";
+          $("statusBar").textContent = `发送失败（HTTP ${r.status}），已为你保留刚才输入的话`;
         }
       } catch {
-        $("statusBar").textContent = "网络波动，请稍后重试";
+        $("msgInp").value = text;
+        $("dot").style.background = "#fbbf24";
+        $("statusBar").textContent = "网络波动未送达，已为你保留刚才输入的话";
       }
     };
 
     setInterval(poll, 4500);
-    const saved = localStorage.getItem("lbd_pager_pass");
-    if (saved && saved.length >= 4) void unlock(saved);
+    try {
+      localStorage.removeItem("lbd_pager_pass");
+      const rawSess = sessionStorage.getItem("lbd_pager_session_v2");
+      if (rawSess) {
+        const parsed = JSON.parse(rawSess);
+        const keyBytes = LbdCrypto.fromHex(parsed.keyHex || "");
+        if (parsed.mailboxId && keyBytes && keyBytes.length === 32) {
+          void activateSession({
+            mailboxId: parsed.mailboxId,
+            key: keyBytes,
+            sseChannel: parsed.sseChannel || ""
+          });
+        }
+      }
+    } catch {}
     if ("serviceWorker" in navigator && location.protocol === "https:") {
       navigator.serviceWorker.register("./sw.js").catch(() => {});
     }

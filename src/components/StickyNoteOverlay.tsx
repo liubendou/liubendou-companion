@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { useTauriEvents } from "../lib/useTauriEvents";
 
 interface StickyNote {
   id: number;
@@ -13,28 +14,30 @@ export const StickyNoteOverlay: React.FC = () => {
   const [note, setNote] = useState<StickyNote | null>(null);
   const [tearing, setTearing] = useState(false);
 
+  useTauriEvents({
+    "note-show": (ev) => {
+      setNote(ev.payload as StickyNote);
+      setTearing(false);
+    },
+  });
+
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let cancelled = false;
     const init = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const existing = await invoke<StickyNote | null>("get_active_note");
-        if (existing) {
+        if (!cancelled && existing) {
           setNote(existing);
           setTearing(false);
         }
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen<StickyNote>("note-show", (ev) => {
-          setNote(ev.payload);
-          setTearing(false);
-        });
       } catch {
         // 预览模式
       }
     };
     void init();
     return () => {
-      unlisten?.();
+      cancelled = true;
     };
   }, []);
 

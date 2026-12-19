@@ -21,6 +21,8 @@ export interface PetVisualState {
   hormones: HormoneSnapshot;
   isTyping: boolean;
   bubbleText?: string;
+  heartRate?: number;
+  activeBuff?: string | null;
 }
 
 /**

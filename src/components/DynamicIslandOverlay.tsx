@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Music2, Sparkles, X } from "lucide-react";
+import { useTauriEvents } from "../lib/useTauriEvents";
 
 interface IslandEvent {
   seq: number;
@@ -50,83 +51,93 @@ const DynamicIslandOverlay: React.FC = () => {
     }, Math.max(2400, Math.min(12000, ev.duration_ms || 4800)));
   };
 
+  useTauriEvents(
+    {
+      "media-update": (ev) => {
+        setNowPlaying((ev.payload as { track: string | null }).track);
+      },
+      "stage-track-sync": (ev) => {
+        const p = ev.payload as { title: string; playing: boolean };
+        setStagePlaying(Boolean(p.playing));
+        if (p.title) setNowPlaying(p.title);
+      },
+      "stage-closed": () => {
+        setStagePlaying(false);
+        void import("@tauri-apps/api/core")
+          .then(({ invoke }) => invoke<IslandSnapshot>("get_island_snapshot"))
+          .then((snap) => setNowPlaying(snap.now_playing))
+          .catch(() => {});
+      },
+      "stage-mood-sync": (ev) => {
+        const p = ev.payload as { mood?: string; bpm?: number };
+        if (p.mood) setMood(p.mood);
+        if (p.bpm) setBpm(p.bpm);
+      },
+      "desktop-settings-updated": (ev) => {
+        const p = ev.payload as { prank_level?: string };
+        if (p?.prank_level) setPrankLevel(p.prank_level);
+      },
+      "island-event": (ev) => {
+        const p = ev.payload as IslandEvent;
+        showTempEvent(p, p.seq || 0);
+      },
+      "dream-created": (ev) => {
+        const p = ev.payload as { title?: string };
+        showTempEvent({
+          seq: 0,
+          icon: "🌙",
+          title: "昨晚揉掉了一张梦稿",
+          body: p.title || "点开阁楼废纸篓偷看",
+          accent: "#c084fc",
+          duration_ms: 5600,
+        });
+      },
+      "friend-visit": (ev) => {
+        const p = ev.payload as { from_name: string; message: string };
+        showTempEvent({
+          seq: 0,
+          icon: "🐾",
+          title: `${p.from_name} 探头串门`,
+          body: p.message,
+          accent: "#fbbf24",
+          duration_ms: 6000,
+        });
+      },
+      "update-available": (ev) => {
+        const p = ev.payload as { latest_version: string; push_message?: string };
+        showTempEvent({
+          seq: 0,
+          icon: "✨",
+          title: `新版本 v${p.latest_version} 已送达`,
+          body: p.push_message || "点击回到主窗口一键更新",
+          accent: "#fb7185",
+          duration_ms: 7200,
+        });
+      },
+    },
+    isTauri
+  );
+
   useEffect(() => {
     if (!isTauri) return;
-    const unsubs: Array<() => void> = [];
+    let cancelled = false;
     const init = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        const { listen } = await import("@tauri-apps/api/event");
         const snap = await invoke<IslandSnapshot>("get_island_snapshot");
+        if (cancelled) return;
         setNowPlaying(snap.now_playing);
         setMood(snap.mood || "tsundere");
         setBpm(snap.bpm || 76);
         setPrankLevel(snap.prank_level || "tsundere");
-
-        unsubs.push(
-          await listen<{ track: string | null }>("media-update", (ev) => {
-            setNowPlaying(ev.payload.track);
-          })
-        );
-        unsubs.push(
-          await listen<{ title: string; playing: boolean }>("stage-track-sync", (ev) => {
-            setStagePlaying(Boolean(ev.payload.playing));
-            if (ev.payload.title) setNowPlaying(ev.payload.title);
-          })
-        );
-        unsubs.push(
-          await listen<{ mood: string; bpm: number }>("stage-mood-sync", (ev) => {
-            if (ev.payload.mood) setMood(ev.payload.mood);
-            if (ev.payload.bpm) setBpm(ev.payload.bpm);
-          })
-        );
-        unsubs.push(
-          await listen<IslandEvent>("island-event", (ev) => showTempEvent(ev.payload, ev.payload.seq || 0))
-        );
-        unsubs.push(
-          await listen<{ title: string }>("dream-created", (ev) => {
-            showTempEvent({
-              seq: 0,
-              icon: "🌙",
-              title: "昨晚揉掉了一张梦稿",
-              body: ev.payload.title || "点开阁楼废纸篓偷看",
-              accent: "#c084fc",
-              duration_ms: 5600,
-            });
-          })
-        );
-        unsubs.push(
-          await listen<{ from_name: string; message: string }>("friend-visit", (ev) => {
-            showTempEvent({
-              seq: 0,
-              icon: "🐾",
-              title: `${ev.payload.from_name} 探头串门`,
-              body: ev.payload.message,
-              accent: "#fbbf24",
-              duration_ms: 6000,
-            });
-          })
-        );
-        unsubs.push(
-          await listen<{ latest_version: string; push_message?: string }>("update-available", (ev) => {
-            showTempEvent({
-              seq: 0,
-              icon: "✨",
-              title: `新版本 v${ev.payload.latest_version} 已送达`,
-              body: ev.payload.push_message || "点击回到主窗口一键更新",
-              accent: "#fb7185",
-              duration_ms: 7200,
-            });
-          })
-        );
       } catch {
         // ignore
       }
     };
     void init();
     return () => {
+      cancelled = true;
       if (eventTimerRef.current) window.clearTimeout(eventTimerRef.current);
-      unsubs.forEach((u) => u());
     };
   }, []);
 

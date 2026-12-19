@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { AlertTriangle, Heart, Sparkles, X } from "lucide-react";
+import { useTauriEvents } from "../lib/useTauriEvents";
 
 interface PrankPayload {
   seq: number;
@@ -51,25 +52,31 @@ const PrankOverlay: React.FC = () => {
     await closeWindow();
   };
 
+  useTauriEvents(
+    {
+      "prank-show": (ev) => {
+        const p = ev.payload as PrankPayload;
+        if (p.seq !== lastSeqRef.current) {
+          lastSeqRef.current = p.seq;
+          setWiping(false);
+          setPayload(p);
+        }
+      },
+    },
+    isTauri
+  );
+
   useEffect(() => {
     if (!isTauri) return;
-    let unlisten: (() => void) | undefined;
+    let cancelled = false;
     const init = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        const { listen } = await import("@tauri-apps/api/event");
         const pending = await invoke<PrankPayload | null>("get_pending_prank");
-        if (pending) {
+        if (!cancelled && pending) {
           lastSeqRef.current = pending.seq;
           setPayload(pending);
         }
-        unlisten = await listen<PrankPayload>("prank-show", (ev) => {
-          if (ev.payload.seq !== lastSeqRef.current) {
-            lastSeqRef.current = ev.payload.seq;
-            setWiping(false);
-            setPayload(ev.payload);
-          }
-        });
       } catch {
         // ignore
       }
@@ -80,8 +87,8 @@ const PrankOverlay: React.FC = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      cancelled = true;
       window.removeEventListener("keydown", onKey);
-      unlisten?.();
     };
   }, [closeWindow]);
 

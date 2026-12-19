@@ -7,7 +7,7 @@
 
 use rand::RngCore;
 
-pub const PBKDF2_ITERS: u32 = 60_000;
+pub const PBKDF2_ITERS: u32 = 120_000;
 
 /// 零依赖纯 Rust FIPS-180-4 SHA-256
 pub struct Sha256 {
@@ -193,16 +193,19 @@ pub fn pbkdf2_hmac_sha256_32(password: &[u8], salt: &[u8], iterations: u32) -> [
     out
 }
 
-/// 从用户私人口令派生：
-/// - mailbox_id: 32 位十六进制单向哈希（服务端仅见此 ID，无法反推口令）
+/// 从用户私人口令采用 120,000 轮 PBKDF2 + HKDF 域分离派生：
+/// - mailbox_id: 32 位十六进制路由标识（已高强度拉伸，无法反推口令，亦无法推导 enc_key）
 /// - enc_key: 32 字节端到端加密密钥（绝不上传服务端）
 pub fn derive_soul_credentials(passphrase: &str) -> (String, [u8; 32]) {
     let clean = passphrase.trim();
-    let mb_input = format!("lbd-mailbox-v1:{}", clean);
-    let mb_hex = to_hex(&sha256(mb_input.as_bytes()));
-    let mailbox_id = mb_hex[..32].to_string();
-    let salt = format!("lbd-enc-v1:{}", mailbox_id);
-    let key = pbkdf2_hmac_sha256_32(clean.as_bytes(), salt.as_bytes(), PBKDF2_ITERS);
+    let master = pbkdf2_hmac_sha256_32(
+        clean.as_bytes(),
+        b"lbd-soul-master-v2",
+        PBKDF2_ITERS,
+    );
+    let mb_mac = hmac_sha256(&master, b"lbd-mailbox-id-v2");
+    let mailbox_id = to_hex(&mb_mac)[..32].to_string();
+    let key = hmac_sha256(&master, b"lbd-aead-key-v2");
     (mailbox_id, key)
 }
 

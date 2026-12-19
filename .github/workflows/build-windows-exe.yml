@@ -53,9 +53,19 @@ jobs:
       - name: Download optional GGUF model
         if: ${{ inputs.gguf_url != '' }}
         shell: pwsh
+        env:
+          GGUF_URL: ${{ inputs.gguf_url }}
+          GGUF_NAME: ${{ inputs.gguf_name }}
         run: |
+          if ($env:GGUF_URL -notmatch '^https://') {
+            throw "GGUF_URL must use https://"
+          }
+          $safeName = Split-Path -Leaf $env:GGUF_NAME
+          if ([string]::IsNullOrWhiteSpace($safeName) -or $safeName -notmatch '^[A-Za-z0-9._-]+\.gguf$') {
+            throw "Invalid GGUF_NAME: $env:GGUF_NAME"
+          }
           New-Item -ItemType Directory -Force -Path src-tauri/resources/models | Out-Null
-          curl.exe -fsSL --retry 3 "${{ inputs.gguf_url }}" -o "src-tauri/resources/models/${{ inputs.gguf_name }}"
+          curl.exe -fsSL --proto '=https' --tlsv1.2 --retry 3 "$env:GGUF_URL" -o "src-tauri/resources/models/$safeName"
 
       - name: Build Tauri NSIS bundle (standard password-free open-source build)
         run: npm run tauri build -- --bundles nsis

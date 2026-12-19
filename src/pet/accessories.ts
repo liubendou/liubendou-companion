@@ -18,10 +18,17 @@ export const ACCESSORY_LIST: AccessorySpec[] = [
   { id: "crown", label: "专属皇冠", icon: "👑", unlockIntimacy: 0 },
 ];
 
+export interface HeadAnchor {
+  cx: number;
+  topY: number;
+  eyeY: number;
+  scale: number;
+}
+
 /**
  * 按情绪调整头部锚点（百分比坐标，对应 512x512 归一化后的小马头部位置）
  */
-const HEAD_ANCHOR_BY_MOOD: Record<MoodKey, { cx: number; topY: number; eyeY: number; scale: number }> = {
+export const HEAD_ANCHOR_BY_MOOD: Record<MoodKey, HeadAnchor> = {
   happy: { cx: 0.50, topY: 0.14, eyeY: 0.36, scale: 1.0 },
   tsundere: { cx: 0.49, topY: 0.14, eyeY: 0.35, scale: 1.0 },
   yandere: { cx: 0.49, topY: 0.15, eyeY: 0.36, scale: 1.02 },
@@ -30,8 +37,24 @@ const HEAD_ANCHOR_BY_MOOD: Record<MoodKey, { cx: number; topY: number; eyeY: num
   sleepy: { cx: 0.42, topY: 0.42, eyeY: 0.58, scale: 0.88 },
 };
 
+export function getInterpolatedHeadAnchor(
+  prevMood: MoodKey,
+  curMood: MoodKey,
+  blend: number,
+): HeadAnchor {
+  const a = HEAD_ANCHOR_BY_MOOD[prevMood] ?? HEAD_ANCHOR_BY_MOOD.tsundere;
+  const b = HEAD_ANCHOR_BY_MOOD[curMood] ?? HEAD_ANCHOR_BY_MOOD.tsundere;
+  const t = Math.max(0, Math.min(1, blend));
+  return {
+    cx: a.cx + (b.cx - a.cx) * t,
+    topY: a.topY + (b.topY - a.topY) * t,
+    eyeY: a.eyeY + (b.eyeY - a.eyeY) * t,
+    scale: a.scale + (b.scale - a.scale) * t,
+  };
+}
+
 /**
- * 在 Canvas 叠层上精确绘制可爱动态头饰（自动跟随小马呼吸、歪头与 Q 弹形变）
+ * 在 Canvas 叠层上精确绘制可爱动态头饰（自动跟随小马呼吸、歪头、跨姿态平滑插值与 2.5D 视差）
  */
 export function drawAccessoryOverlay(
   ctx: CanvasRenderingContext2D,
@@ -40,13 +63,17 @@ export function drawAccessoryOverlay(
   width: number,
   height: number,
   timeSec: number,
+  prevMood: MoodKey = mood,
+  blend = 1,
+  parallaxX = 0,
+  parallaxY = 0,
 ): void {
   if (accessory === "none") return;
 
-  const anchor = HEAD_ANCHOR_BY_MOOD[mood] ?? HEAD_ANCHOR_BY_MOOD.happy;
-  const cx = width * anchor.cx;
-  const topY = height * anchor.topY;
-  const eyeY = height * anchor.eyeY;
+  const anchor = getInterpolatedHeadAnchor(prevMood, mood, blend);
+  const cx = width * anchor.cx + parallaxX;
+  const topY = height * anchor.topY + parallaxY;
+  const eyeY = height * anchor.eyeY + parallaxY * 0.8;
   const s = (Math.min(width, height) / 180) * anchor.scale;
   const bob = Math.sin(timeSec * 3.1) * 1.4 * s;
 

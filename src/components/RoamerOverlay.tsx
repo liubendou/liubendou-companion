@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { RoamerFrame } from "../lib/v7Types";
+import { useTauriEvents } from "../lib/useTauriEvents";
 
 const DEFAULT_FRAME: RoamerFrame = {
   state: "patrol",
@@ -35,34 +36,24 @@ export const RoamerOverlay: React.FC = () => {
   const lastPawRef = useRef<number>(0);
   const downTimeRef = useRef<number>(0);
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    const init = async () => {
-      try {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen<RoamerFrame>("roamer-frame", (ev) => {
-          const f = ev.payload;
-          setFrame(f);
-          if (
-            f.paw_seq !== lastPawRef.current &&
-            (f.state === "patrol" || f.state === "runaway" || f.state === "yarn")
-          ) {
-            lastPawRef.current = f.paw_seq;
-            const id = f.paw_seq;
-            const offsetX = f.facing >= 0 ? -42 - (id % 2) * 14 : 42 + (id % 2) * 14;
-            setPaws((prev) => [...prev.slice(-3), { id, offsetX }]);
-            window.setTimeout(() => {
-              setPaws((prev) => prev.filter((p) => p.id !== id));
-            }, 1400);
-          }
-        });
-      } catch {
-        // 预览模式
+  useTauriEvents({
+    "roamer-frame": (ev) => {
+      const f = ev.payload as RoamerFrame;
+      setFrame(f);
+      if (
+        f.paw_seq !== lastPawRef.current &&
+        (f.state === "patrol" || f.state === "runaway" || f.state === "yarn")
+      ) {
+        lastPawRef.current = f.paw_seq;
+        const id = f.paw_seq;
+        const offsetX = f.facing >= 0 ? -42 - (id % 2) * 14 : 42 + (id % 2) * 14;
+        setPaws((prev) => [...prev.slice(-3), { id, offsetX }]);
+        window.setTimeout(() => {
+          setPaws((prev) => prev.filter((p) => p.id !== id));
+        }, 1400);
       }
-    };
-    void init();
-    return () => unlisten?.();
-  }, []);
+    },
+  });
 
   const handleMouseDown = async (e: React.MouseEvent) => {
     if (e.button !== 0) return;

@@ -34,6 +34,7 @@ import {
   type StageQuality,
   type StageThemeId,
 } from "./lyrics";
+import { useTauriEvents } from "../lib/useTauriEvents";
 
 interface LocalTrack {
   id: string;
@@ -147,10 +148,18 @@ export const MusicStageApp: React.FC = () => {
   const [foliaConnected, setFoliaConnected] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const freqBufRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const pianoRef = useRef<AmbientPianoPlayer | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const playlistRef = useRef<LocalTrack[]>([]);
+  playlistRef.current = playlist;
+  const panelOpenRef = useRef(panelOpen);
+  panelOpenRef.current = panelOpen;
+  const quickInputRef = useRef(quickInput);
+  quickInputRef.current = quickInput;
+  const inputFocusedRef = useRef(false);
   const timeRef = useRef(0);
   const energyRef = useRef(0);
   const [energyUi, setEnergyUi] = useState(0);
@@ -279,13 +288,78 @@ export const MusicStageApp: React.FC = () => {
     setJealousPause(null);
   }, []);
 
-  // 初始化读取后端设置 + 监听主窗口事件
+  // 监听主窗口事件（不随 playlist.length 重绑，杜绝导入本地歌曲时重置为外部曲目）
+  useTauriEvents({
+    "stage-mood-sync": (ev) => {
+      const p = ev.payload as {
+        mood: string;
+        bpm: number;
+        cortisol: number;
+        active_buff?: string | null;
+      };
+      if (p.mood) setMood(p.mood);
+      if (typeof p.bpm === "number") setBpm(p.bpm);
+      if (typeof p.cortisol === "number") setCortisol(p.cortisol);
+      if ("active_buff" in p) setActiveBuff(p.active_buff ?? null);
+    },
+    "buff-expired": () => {
+      setActiveBuff(null);
+    },
+    "media-update": (ev) => {
+      const p = ev.payload as { track: string | null; repeat_count: number };
+      if (p.track && (!audioRef.current || audioRef.current.paused)) {
+        void loadExternalTrack(p.track, p.repeat_count || 1);
+      }
+    },
+    "stage-confession-pv": (ev) => {
+      const p = ev.payload as { title: string; lines: string[]; theme?: StageThemeId };
+      startDemoPv(p.title, p.lines, p.theme);
+    },
+    "stage-music-command": (ev) => {
+      const p = ev.payload as { action: string; reason?: string };
+      const curList = playlistRef.current;
+      if (p.action === "jealous_pause" || p.action === "pause") {
+        setPlaying(false);
+        audioRef.current?.pause();
+        pianoRef.current?.stop();
+        if (p.action === "jealous_pause") {
+          setJealousPause(p.reason || "别听歌了，先看我一眼。");
+        }
+      } else if (p.action === "next") {
+        if (curList.length > 1) {
+          setSourceMode("local");
+          setTrackIdx((i) => (i + 1) % curList.length);
+        } else {
+          void import("@tauri-apps/api/core").then(({ invoke }) =>
+            invoke("control_external_media", { action: "next" }).catch(() => {})
+          );
+        }
+        if (p.reason) {
+          showBubble({ reply: p.reason, inner_os: "这首我挑的，你应该会喜欢。", mood: "tsundere" });
+        }
+      } else if (p.action === "play_mood") {
+        if (curList.length > 0) {
+          setSourceMode("local");
+          setTrackIdx(Math.floor(Math.random() * curList.length));
+          setPlaying(true);
+        } else {
+          startDemoPv();
+        }
+      }
+    },
+    "stage-wallpaper-changed": (ev) => {
+      setWallpaperPinned(Boolean(ev.payload));
+    },
+  });
+
+  // 初始化读取后端设置（仅挂载时执行一次，卸载时回收 Blob URL 与 WebAudio 上下文）
   useEffect(() => {
-    const unsubs: Array<() => void> = [];
+    let cancelled = false;
     const init = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const st = await invoke<StageSettings>("get_stage_settings");
+        if (cancelled) return;
         setAutoTheme(st.auto_theme);
         setAllowControl(st.allow_control);
         setQuality(st.quality);
@@ -301,78 +375,31 @@ export const MusicStageApp: React.FC = () => {
           void loadExternalTrack(st.now_playing, st.media_repeat_count || 1);
         }
         const imps = await invoke<SongMemory[]>("list_song_imprints");
-        setImprints(imps);
-
-        const { listen } = await import("@tauri-apps/api/event");
-        unsubs.push(
-          await listen<{ mood: string; bpm: number; cortisol: number; active_buff: string | null }>(
-            "stage-mood-sync",
-            (ev) => {
-              setMood(ev.payload.mood);
-              setBpm(ev.payload.bpm);
-              setCortisol(ev.payload.cortisol);
-              setActiveBuff(ev.payload.active_buff);
-            }
-          )
-        );
-        unsubs.push(
-          await listen<{ track: string | null; repeat_count: number }>("media-update", (ev) => {
-            if (ev.payload.track && (!audioRef.current || audioRef.current.paused)) {
-              void loadExternalTrack(ev.payload.track, ev.payload.repeat_count || 1);
-            }
-          })
-        );
-        unsubs.push(
-          await listen<{ title: string; lines: string[]; theme?: StageThemeId }>(
-            "stage-confession-pv",
-            (ev) => {
-              startDemoPv(ev.payload.title, ev.payload.lines, ev.payload.theme);
-            }
-          )
-        );
-        unsubs.push(
-          await listen<{ action: string; reason?: string }>("stage-music-command", (ev) => {
-            if (ev.payload.action === "jealous_pause" || ev.payload.action === "pause") {
-              setPlaying(false);
-              audioRef.current?.pause();
-              pianoRef.current?.stop();
-              if (ev.payload.action === "jealous_pause") {
-                setJealousPause(ev.payload.reason || "别听歌了，先看我一眼。");
-              }
-            } else if (ev.payload.action === "next") {
-              if (playlist.length > 1) {
-                setTrackIdx((i) => (i + 1) % playlist.length);
-              } else {
-                void invoke("control_external_media", { action: "next" });
-              }
-              if (ev.payload.reason) {
-                showBubble({ reply: ev.payload.reason, inner_os: "这首我挑的，你应该会喜欢。", mood: "tsundere" });
-              }
-            } else if (ev.payload.action === "play_mood") {
-              if (playlist.length > 0) {
-                setTrackIdx(Math.floor(Math.random() * playlist.length));
-                setPlaying(true);
-              } else {
-                startDemoPv();
-              }
-            }
-          })
-        );
-        unsubs.push(
-          await listen<boolean>("stage-wallpaper-changed", (ev) => {
-            setWallpaperPinned(Boolean(ev.payload));
-          })
-        );
+        if (!cancelled) setImprints(imps);
       } catch {
         // 浏览器预览模式
       }
     };
     void init();
     return () => {
-      unsubs.forEach((u) => u());
+      cancelled = true;
+      if (chromeTimerRef.current) window.clearTimeout(chromeTimerRef.current);
       pianoRef.current?.stop();
+      audioRef.current?.pause();
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+        analyserRef.current = null;
+      }
+      for (const tr of playlistRef.current) {
+        try {
+          URL.revokeObjectURL(tr.url);
+        } catch {
+          // ignore
+        }
+      }
     };
-  }, [loadExternalTrack, startDemoPv, playlist.length, showBubble]);
+  }, [loadExternalTrack]);
 
   // 可选官方 Folia Stage API 轮询（仅配置 Token 时每 2 秒同步精确进度）
   useEffect(() => {
@@ -523,6 +550,7 @@ export const MusicStageApp: React.FC = () => {
         if (!analyserRef.current) {
           const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
           const ctx = new AC();
+          audioCtxRef.current = ctx;
           const src = ctx.createMediaElementSource(audioRef.current);
           const an = ctx.createAnalyser();
           an.fftSize = 128;
@@ -601,9 +629,10 @@ export const MusicStageApp: React.FC = () => {
       });
     }
     if (tracks.length > 0) {
+      const startIdx = playlistRef.current.length;
       setPlaylist((prev) => [...prev, ...tracks]);
-      setTrackIdx(playlist.length);
-      void playLocalTrack(tracks[0]);
+      setTrackIdx(startIdx);
+      setSourceMode("local");
     }
   };
 
@@ -760,7 +789,13 @@ export const MusicStageApp: React.FC = () => {
     setChromeVisible(true);
     if (chromeTimerRef.current) window.clearTimeout(chromeTimerRef.current);
     chromeTimerRef.current = window.setTimeout(() => {
-      if (panelOpen === "none" && !quickInput) setChromeVisible(false);
+      if (
+        panelOpenRef.current === "none" &&
+        !quickInputRef.current &&
+        !inputFocusedRef.current
+      ) {
+        setChromeVisible(false);
+      }
     }, 3600);
   };
 
@@ -867,7 +902,7 @@ export const MusicStageApp: React.FC = () => {
       <header
         data-tauri-drag-region
         className={`absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/75 via-black/35 to-transparent px-4 py-3 transition-opacity duration-300 ${
-          chromeVisible || panelOpen !== "none" ? "opacity-100" : "opacity-0"
+          chromeVisible || panelOpen !== "none" ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
       >
         <div data-tauri-drag-region className="flex items-center gap-2">
@@ -1001,7 +1036,9 @@ export const MusicStageApp: React.FC = () => {
       {/* 底部居中悬浮胶囊播放条 */}
       <div
         className={`absolute bottom-5 left-1/2 z-30 flex w-[min(560px,82vw)] -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-black/58 px-4 py-2 shadow-2xl backdrop-blur-xl transition-opacity duration-300 ${
-          chromeVisible || !playing || panelOpen !== "none" ? "opacity-100" : "opacity-0"
+          chromeVisible || !playing || panelOpen !== "none"
+            ? "opacity-100"
+            : "pointer-events-none opacity-0"
         }`}
       >
         <button
@@ -1110,26 +1147,36 @@ export const MusicStageApp: React.FC = () => {
         </AnimatePresence>
 
         <div className="flex items-end gap-1.5">
-          {chromeVisible && (
-            <form
-              onSubmit={(e) => void handleQuickChat(e)}
-              className="flex items-center gap-1 rounded-full border border-white/15 bg-black/62 px-2.5 py-1 backdrop-blur-md"
+          <form
+            onSubmit={(e) => void handleQuickChat(e)}
+            className={`flex items-center gap-1 rounded-full border border-white/15 bg-black/62 px-2.5 py-1 backdrop-blur-md transition-opacity duration-300 ${
+              chromeVisible || Boolean(quickInput) || sendingChat
+                ? "opacity-100"
+                : "pointer-events-none opacity-0"
+            }`}
+          >
+            <input
+              value={quickInput}
+              onChange={(e) => setQuickInput(e.target.value)}
+              onFocus={() => {
+                inputFocusedRef.current = true;
+                setChromeVisible(true);
+              }}
+              onBlur={() => {
+                inputFocusedRef.current = false;
+                pokeChrome();
+              }}
+              placeholder="跟旁边的他说一句…"
+              className="w-32 bg-transparent text-[11px] text-white placeholder-zinc-400 outline-none"
+            />
+            <button
+              type="submit"
+              disabled={sendingChat || !quickInput.trim()}
+              className="cursor-pointer text-rose-300 hover:text-rose-100 disabled:opacity-40"
             >
-              <input
-                value={quickInput}
-                onChange={(e) => setQuickInput(e.target.value)}
-                placeholder="跟旁边的他说一句…"
-                className="w-32 bg-transparent text-[11px] text-white placeholder-zinc-400 outline-none"
-              />
-              <button
-                type="submit"
-                disabled={sendingChat || !quickInput.trim()}
-                className="cursor-pointer text-rose-300 hover:text-rose-100 disabled:opacity-40"
-              >
-                <Send className="h-3 w-3" />
-              </button>
-            </form>
-          )}
+              <Send className="h-3 w-3" />
+            </button>
+          </form>
           <img
             src={petSprite}
             alt="陪听六本豆"
@@ -1178,8 +1225,12 @@ export const MusicStageApp: React.FC = () => {
                       <button
                         key={t.id}
                         onClick={() => {
-                          setTrackIdx(i);
-                          void playLocalTrack(t);
+                          if (sourceMode === "local" && i === trackIdx) {
+                            void playLocalTrack(t);
+                          } else {
+                            setSourceMode("local");
+                            setTrackIdx(i);
+                          }
                         }}
                         className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-left ${
                           sourceMode === "local" && i === trackIdx

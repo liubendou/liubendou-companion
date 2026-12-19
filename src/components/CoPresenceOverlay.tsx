@@ -219,7 +219,7 @@ export const CoPresenceOverlay: React.FC<CoPresenceOverlayProps> = ({
               </div>
 
               <motion.img
-                src="./pets/maltese/sleepy.png"
+                src="./pets/maltese/sleepy.webp"
                 alt="六本豆安静陪着你"
                 draggable={false}
                 animate={{ y: [0, -4, 0], scale: [1, 1.018, 1] }}

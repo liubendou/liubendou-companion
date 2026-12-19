@@ -10,6 +10,7 @@
 #define __USE_MINGW_ANSI_STDIO 1
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <bcrypt.h>
 #include <shellapi.h>
 #include <winhttp.h>
 #include <commctrl.h>
@@ -22,6 +23,7 @@
 #define WM_APP_DONE     (WM_APP + 2)
 
 #define EXPECTED_SIZE 2707513696ULL
+#define EXPECTED_SHA256 "79e28ecacf84e75b6056cf4059636d435aa9eb67795780f7b7dbc7d32a962741"
 #define MAX_RETRIES   30
 
 typedef struct {
@@ -57,9 +59,11 @@ static HWND g_lbl_status = NULL;
 static HWND g_lbl_detail = NULL;
 static HWND g_progress = NULL;
 static HWND g_btn_cancel = NULL;
+static HFONT g_font_bold = NULL;
+static HFONT g_font_norm = NULL;
 
-static wchar_t g_target_path[MAX_PATH] = {0};
-static wchar_t g_part_path[MAX_PATH] = {0};
+static wchar_t g_target_path[1024] = {0};
+static wchar_t g_part_path[1040] = {0};
 static volatile LONG g_cancelled = 0;
 static int g_exit_code = 1;
 
@@ -70,11 +74,11 @@ static CRITICAL_SECTION g_cs;
 
 static void post_ui(const wchar_t *status, const wchar_t *detail, int permille) {
     EnterCriticalSection(&g_cs);
-    if (status) wcsncpy(g_ui_status, status, 255);
-    if (detail) wcsncpy(g_ui_detail, detail, 255);
+    if (status) { wcsncpy(g_ui_status, status, 255); g_ui_status[255] = L'\0'; }
+    if (detail) { wcsncpy(g_ui_detail, detail, 255); g_ui_detail[255] = L'\0'; }
     if (permille >= 0) g_ui_permille = permille;
     LeaveCriticalSection(&g_cs);
-    if (g_hwnd) PostMessageW(g_hwnd, WM_APP_PROGRESS, 0, 0);
+    if (g_hwnd && !g_cancelled) PostMessageW(g_hwnd, WM_APP_PROGRESS, 0, 0);
 }
 
 static unsigned long long get_file_size_u64(const wchar_t *path) {
@@ -86,15 +90,57 @@ static unsigned long long get_file_size_u64(const wchar_t *path) {
     return (unsigned long long)li.QuadPart;
 }
 
-static int verify_gguf_file(const wchar_t *path) {
+static int verify_gguf_file(const wchar_t *path, int report_ui) {
     unsigned long long sz = get_file_size_u64(path);
     if (sz != EXPECTED_SIZE) return 0;
-    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
+
     char magic[4] = {0};
     DWORD rd = 0;
-    int ok = (ReadFile(h, magic, 4, &rd, NULL) && rd == 4 &&
-              magic[0] == 'G' && magic[1] == 'G' && magic[2] == 'U' && magic[3] == 'F');
+    if (!ReadFile(h, magic, 4, &rd, NULL) || rd != 4 ||
+        magic[0] != 'G' || magic[1] != 'G' || magic[2] != 'U' || magic[3] != 'F') {
+        CloseHandle(h);
+        return 0;
+    }
+
+    LARGE_INTEGER zero = {0};
+    SetFilePointerEx(h, zero, NULL, FILE_BEGIN);
+
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    BCRYPT_HASH_HANDLE hHash = NULL;
+    BYTE *chunk = (BYTE *)HeapAlloc(GetProcessHeap(), 0, 1048576);
+    int ok = 0;
+
+    if (chunk && BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, 0) == 0) {
+        if (BCryptCreateHash(hAlg, &hHash, NULL, 0, NULL, 0, 0) == 0) {
+            unsigned long long hashed = 0;
+            int read_err = 0;
+            while (!g_cancelled) {
+                DWORD got = 0;
+                if (!ReadFile(h, chunk, 1048576, &got, NULL)) { read_err = 1; break; }
+                if (got == 0) break;
+                if (BCryptHashData(hHash, chunk, got, 0) != 0) { read_err = 1; break; }
+                hashed += got;
+                if (report_ui && (hashed % (64ULL * 1048576ULL) == 0 || hashed == sz)) {
+                    wchar_t dt[128];
+                    swprintf(dt, 128, L"正在执行 SHA-256 密码学完整性校验（%.0f%%）...", (hashed * 100.0) / sz);
+                    post_ui(L"正在核验本地模型完整性...", dt, 1000);
+                }
+            }
+            unsigned char digest[32] = {0};
+            if (!read_err && !g_cancelled && hashed == EXPECTED_SIZE &&
+                BCryptFinishHash(hHash, digest, 32, 0) == 0) {
+                char hex[65] = {0};
+                for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
+                hex[64] = '\0';
+                if (strcmp(hex, EXPECTED_SHA256) == 0) ok = 1;
+            }
+            BCryptDestroyHash(hHash);
+        }
+        BCryptCloseAlgorithmProvider(hAlg, 0);
+    }
+    if (chunk) HeapFree(GetProcessHeap(), 0, chunk);
     CloseHandle(h);
     return ok;
 }
@@ -158,10 +204,16 @@ static int open_following_redirects(
             WinHttpCloseHandle(hConn);
             if (!got_loc || loc[0] == L'\0') return 0;
 
-            if (loc[0] == L'/') {
+            if (loc[0] == L'/' && loc[1] != L'/') {
                 wcsncpy(cur_path, loc, 4095);
                 cur_path[4095] = L'\0';
             } else {
+                wchar_t norm_loc[4104] = {0};
+                if (loc[0] == L'/' && loc[1] == L'/') {
+                    swprintf(norm_loc, 4104, L"https:%ls", loc);
+                } else {
+                    wcsncpy(norm_loc, loc, 4095);
+                }
                 URL_COMPONENTSW uc;
                 ZeroMemory(&uc, sizeof(uc));
                 uc.dwStructSize = sizeof(uc);
@@ -174,11 +226,13 @@ static int open_following_redirects(
                 uc.dwUrlPathLength = 2047;
                 uc.lpszExtraInfo = next_extra;
                 uc.dwExtraInfoLength = 2047;
-                if (!WinHttpCrackUrl(loc, 0, 0, &uc)) return 0;
+                if (!WinHttpCrackUrl(norm_loc, 0, 0, &uc)) return 0;
+                // 安全红线：严禁 HTTPS -> HTTP 降级跳转
+                if (uc.nScheme != INTERNET_SCHEME_HTTPS) return 0;
                 wcsncpy(cur_host, next_host, 255); cur_host[255] = L'\0';
                 swprintf(cur_path, 4096, L"%ls%ls", next_path, next_extra);
                 cur_port = uc.nPort;
-                cur_flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+                cur_flags = WINHTTP_FLAG_SECURE;
             }
             continue;
         }
@@ -194,8 +248,8 @@ static int open_following_redirects(
 static DWORD WINAPI download_thread(LPVOID param) {
     (void)param;
 
-    if (verify_gguf_file(g_target_path)) {
-        post_ui(L"本地核心组件已就绪", L"完整性校验通过", 1000);
+    if (verify_gguf_file(g_target_path, 1)) {
+        post_ui(L"本地核心组件已就绪", L"SHA-256 完整性校验通过", 1000);
         g_exit_code = 0;
         PostMessageW(g_hwnd, WM_APP_DONE, 0, 0);
         return 0;
@@ -208,9 +262,14 @@ static DWORD WINAPI download_thread(LPVOID param) {
         const MirrorSource *src = &SOURCES[attempt % 3];
 
         unsigned long long offset = get_file_size_u64(g_part_path);
-        if (offset >= EXPECTED_SIZE && verify_gguf_file(g_part_path)) {
-            success = 1;
-            break;
+        if (offset >= EXPECTED_SIZE) {
+            if (verify_gguf_file(g_part_path, 1)) {
+                success = 1;
+                break;
+            }
+            // .part 大小已满但 SHA-256 损坏，重置重下
+            DeleteFileW(g_part_path);
+            offset = 0;
         }
 
         wchar_t st_msg[256];
@@ -224,14 +283,14 @@ static DWORD WINAPI download_thread(LPVOID param) {
             : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
 
         HINTERNET hSession = WinHttpOpen(
-            L"LiubendouSetup/0.9.1",
+            L"LiubendouSetup/0.6.0",
             access_type,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
             0);
         if (!hSession) {
             hSession = WinHttpOpen(
-                L"LiubendouSetup/0.9.1",
+                L"LiubendouSetup/0.6.0",
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                 WINHTTP_NO_PROXY_NAME,
                 WINHTTP_NO_PROXY_BYPASS,
@@ -256,14 +315,15 @@ static DWORD WINAPI download_thread(LPVOID param) {
             continue;
         }
 
-        if (status_code == 416 && verify_gguf_file(g_part_path)) {
+        if (status_code == 416 && verify_gguf_file(g_part_path, 1)) {
             WinHttpCloseHandle(hRequest);
             WinHttpCloseHandle(hConnect);
             WinHttpCloseHandle(hSession);
             success = 1;
             break;
         }
-        if (status_code != 200 && status_code != 206) {
+        // 若已有断点进度但该镜像忽略了 Range 头返回 200，绝不能用 CREATE_ALWAYS 清空已有进度，直接切换下一线路
+        if ((offset > 0 && status_code != 206) || (offset == 0 && status_code != 200 && status_code != 206)) {
             WinHttpCloseHandle(hRequest);
             WinHttpCloseHandle(hConnect);
             WinHttpCloseHandle(hSession);
@@ -350,7 +410,7 @@ static DWORD WINAPI download_thread(LPVOID param) {
         WinHttpCloseHandle(hConnect);
         WinHttpCloseHandle(hSession);
 
-        if (io_ok && !g_cancelled && verify_gguf_file(g_part_path)) {
+        if (io_ok && !g_cancelled && verify_gguf_file(g_part_path, 1)) {
             success = 1;
             break;
         }
@@ -378,16 +438,16 @@ static DWORD WINAPI download_thread(LPVOID param) {
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE: {
-        HFONT hBold = CreateFontW(-15, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        g_font_bold = CreateFontW(-15, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI");
-        HFONT hFont = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        g_font_norm = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Microsoft YaHei UI");
 
         g_lbl_status = CreateWindowW(L"STATIC", L"正在准备配置六本豆本地核心组件...",
                                      WS_CHILD | WS_VISIBLE, 22, 20, 496, 24, hwnd, NULL, NULL, NULL);
-        SendMessageW(g_lbl_status, WM_SETFONT, (WPARAM)hBold, TRUE);
+        SendMessageW(g_lbl_status, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
 
         g_progress = CreateWindowExW(0, PROGRESS_CLASSW, NULL,
                                      WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
@@ -395,13 +455,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         SendMessageW(g_progress, PBM_SETRANGE, 0, MAKELPARAM(0, 1000));
         SendMessageW(g_progress, PBM_SETPOS, 0, 0);
 
-        g_lbl_detail = CreateWindowW(L"STATIC", L"支持断点续传，请保持网络连接畅通",
+        g_lbl_detail = CreateWindowW(L"STATIC", L"支持断点续传与 SHA-256 校验，请保持网络连接畅通",
                                      WS_CHILD | WS_VISIBLE, 22, 86, 496, 22, hwnd, NULL, NULL, NULL);
-        SendMessageW(g_lbl_detail, WM_SETFONT, (WPARAM)hFont, TRUE);
+        SendMessageW(g_lbl_detail, WM_SETFONT, (WPARAM)g_font_norm, TRUE);
 
         g_btn_cancel = CreateWindowW(L"BUTTON", L"暂停取消（保留进度）",
                                      WS_CHILD | WS_VISIBLE, 336, 122, 182, 32, hwnd, (HMENU)ID_CANCEL, NULL, NULL);
-        SendMessageW(g_btn_cancel, WM_SETFONT, (WPARAM)hFont, TRUE);
+        SendMessageW(g_btn_cancel, WM_SETFONT, (WPARAM)g_font_norm, TRUE);
         return 0;
     }
 
@@ -427,10 +487,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_CLOSE:
         InterlockedExchange(&g_cancelled, 1);
+        g_hwnd = NULL;
         DestroyWindow(hwnd);
         return 0;
 
     case WM_DESTROY:
+        g_hwnd = NULL;
+        if (g_font_bold) { DeleteObject(g_font_bold); g_font_bold = NULL; }
+        if (g_font_norm) { DeleteObject(g_font_norm); g_font_norm = NULL; }
         PostQuitMessage(0);
         return 0;
     }
@@ -457,18 +521,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
             target_arg = argv[i];
         }
     }
-    if (!target_arg) {
+    if (!target_arg || wcslen(target_arg) >= 1015) {
         LocalFree(argv);
         return 1;
     }
-    wcsncpy(g_target_path, target_arg, MAX_PATH - 1);
-    swprintf(g_part_path, MAX_PATH, L"%ls.part", g_target_path);
+    wcsncpy(g_target_path, target_arg, 1023);
+    g_target_path[1023] = L'\0';
+    if (swprintf(g_part_path, 1040, L"%ls.part", g_target_path) <= 0) {
+        LocalFree(argv);
+        return 1;
+    }
     LocalFree(argv);
 
     if (check_only) {
-        return verify_gguf_file(g_target_path) ? 0 : 1;
+        return verify_gguf_file(g_target_path, 0) ? 0 : 1;
     }
-    if (quiet_if_valid && verify_gguf_file(g_target_path)) {
+    if (quiet_if_valid && verify_gguf_file(g_target_path, 0)) {
         return 0;
     }
 
@@ -512,10 +580,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
         DispatchMessageW(&msg);
     }
 
+    DWORD wait_res = WAIT_OBJECT_0;
     if (hThread) {
-        WaitForSingleObject(hThread, 3000);
+        wait_res = WaitForSingleObject(hThread, 20000);
         CloseHandle(hThread);
     }
-    DeleteCriticalSection(&g_cs);
+    if (wait_res == WAIT_OBJECT_0) {
+        DeleteCriticalSection(&g_cs);
+    }
     return g_exit_code;
 }

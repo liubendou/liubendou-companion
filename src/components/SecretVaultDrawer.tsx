@@ -117,6 +117,10 @@ export const SecretVaultDrawer: React.FC<SecretVaultDrawerProps> = ({
   const [newPhrase, setNewPhrase] = useState("");
   const [newMeaning, setNewMeaning] = useState("");
   const bustTimerRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onDiaryBustRef = useRef(onDiaryBust);
+  onDiaryBustRef.current = onDiaryBust;
 
   useEffect(() => {
     setNickDraft(userNickname);
@@ -135,13 +139,13 @@ export const SecretVaultDrawer: React.FC<SecretVaultDrawerProps> = ({
   }, [open, tab]);
 
   useEffect(() => {
-    if (!openedDiary || alreadyBustedThisSession) return;
+    if (!openedDiaryDate || alreadyBustedThisSession) return;
+    const dt = openedDiaryDate;
     const delayMs = 9500 + Math.floor(Math.random() * 6500);
     bustTimerRef.current = window.setTimeout(() => {
-      const dt = openedDiary.diary_date;
       setOpenedDiaryDate(null);
-      onClose();
-      onDiaryBust(dt);
+      onCloseRef.current();
+      onDiaryBustRef.current(dt);
     }, delayMs);
     return () => {
       if (bustTimerRef.current) {
@@ -149,7 +153,7 @@ export const SecretVaultDrawer: React.FC<SecretVaultDrawerProps> = ({
         bustTimerRef.current = null;
       }
     };
-  }, [openedDiary, alreadyBustedThisSession, onClose, onDiaryBust]);
+  }, [openedDiaryDate, alreadyBustedThisSession]);
 
   const handleOpenDiary = (date: string) => {
     setOpenedDiaryDate(date);

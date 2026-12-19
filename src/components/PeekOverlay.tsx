@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { useTauriEvents } from "../lib/useTauriEvents";
+import { PetSoundEngine } from "../pet/soundFx";
 
 interface PeekPayload {
   line: string;
@@ -42,6 +44,7 @@ export const PeekOverlay: React.FC = () => {
     clearTimers();
     setPayload(p);
     setPhase("peeking");
+    PetSoundEngine.shared().playEdgePeekWhisper(0.82);
     // 11 秒无人理睬则悄悄缩回屏幕边缘
     autoHideRef.current = window.setTimeout(() => {
       setPhase("hidden");
@@ -51,25 +54,27 @@ export const PeekOverlay: React.FC = () => {
     }, 11000);
   };
 
+  useTauriEvents({
+    "peek-show": (ev) => {
+      showPayload(ev.payload as PeekPayload);
+    },
+  });
+
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let cancelled = false;
     const init = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const existing = await invoke<PeekPayload | null>("get_pending_peek");
-        if (existing) showPayload(existing);
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen<PeekPayload>("peek-show", (ev) => {
-          showPayload(ev.payload);
-        });
+        if (!cancelled && existing) showPayload(existing);
       } catch {
         // 预览模式
       }
     };
     void init();
     return () => {
+      cancelled = true;
       clearTimers();
-      unlisten?.();
     };
   }, []);
 
@@ -87,10 +92,10 @@ export const PeekOverlay: React.FC = () => {
 
   const sprite =
     phase === "dodging"
-      ? "./pets/maltese/shy.png"
+      ? "./pets/maltese/shy.webp"
       : payload?.mood === "yandere"
-        ? "./pets/maltese/yandere.png"
-        : "./pets/maltese/tsundere.png";
+        ? "./pets/maltese/yandere.webp"
+        : "./pets/maltese/tsundere.webp";
 
   return (
     <div className="relative flex h-screen w-screen items-center justify-end overflow-hidden bg-transparent select-none">

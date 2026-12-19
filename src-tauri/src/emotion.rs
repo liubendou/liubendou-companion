@@ -52,8 +52,8 @@ pub struct HormoneState {
     pub last_peek_utc: Option<DateTime<Utc>>,
     #[serde(default)]
     pub last_note_date: Option<String>,
-    // --- v0.5.0 剪贴板偷窥 / 整活道具 Buff / 对视赌约真话契约 / 今日夸奖计数 ---
-    #[serde(default = "default_true")]
+    // --- v0.5.0 剪贴板偷窥（默认关闭，用户主动开启） / 整活道具 Buff / 对视赌约真话契约 / 今日夸奖计数 ---
+    #[serde(default)]
     pub clipboard_peek_enabled: bool,
     #[serde(default)]
     pub active_buff: Option<String>, // "drunk" | "lemon" | "fever" | "cornered" | "stamp_penalty"
@@ -156,7 +156,7 @@ impl Default for HormoneState {
             fourth_wall_enabled: true,
             last_peek_utc: None,
             last_note_date: None,
-            clipboard_peek_enabled: true,
+            clipboard_peek_enabled: false,
             active_buff: None,
             buff_until_utc: None,
             truth_serum_charges: 0,

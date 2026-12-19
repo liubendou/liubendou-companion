@@ -77,7 +77,7 @@ pub fn get_clipboard_change(last_seq: &mut u32) -> Option<String> {
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
     };
-    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
     const CF_UNICODETEXT: u32 = 13;
     unsafe {
@@ -85,25 +85,35 @@ pub fn get_clipboard_change(last_seq: &mut u32) -> Option<String> {
         if seq == 0 || seq == *last_seq {
             return None;
         }
-        *last_seq = seq;
         if OpenClipboard(std::ptr::null_mut()) == 0 {
+            // 剪贴板正被源程序占用：不推进 last_seq，下个周期安全重试
             return None;
         }
+        *last_seq = seq;
         let mut result = None;
         let handle = GetClipboardData(CF_UNICODETEXT);
         if !handle.is_null() {
-            let ptr = GlobalLock(handle as _) as *const u16;
-            if !ptr.is_null() {
-                let mut len = 0usize;
-                while len < 160 && *ptr.add(len) != 0 {
-                    len += 1;
+            let byte_size = GlobalSize(handle as _);
+            let max_u16 = (byte_size / 2).min(161);
+            if max_u16 >= 2 {
+                let ptr = GlobalLock(handle as _) as *const u16;
+                if !ptr.is_null() {
+                    let mut len = 0usize;
+                    let mut nul_found = false;
+                    while len < max_u16 {
+                        if *ptr.add(len) == 0 {
+                            nul_found = true;
+                            break;
+                        }
+                        len += 1;
+                    }
+                    if nul_found && len < 160 {
+                        let slice = std::slice::from_raw_parts(ptr, len);
+                        let text = String::from_utf16_lossy(slice);
+                        result = is_safe_clipboard_snippet(&text);
+                    }
+                    GlobalUnlock(handle as _);
                 }
-                if len < 160 {
-                    let slice = std::slice::from_raw_parts(ptr, len);
-                    let text = String::from_utf16_lossy(slice);
-                    result = is_safe_clipboard_snippet(&text);
-                }
-                GlobalUnlock(handle as _);
             }
         }
         CloseClipboard();
@@ -161,15 +171,24 @@ pub fn get_active_window() -> Option<WindowContext> {
 pub fn get_now_playing() -> Option<String> {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible,
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible,
     };
 
     struct Collected {
+        self_pid: u32,
         visible: Vec<String>,
         hidden: Vec<String>,
     }
 
     unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let col = &mut *(lparam as *mut Collected);
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == col.self_pid {
+            // 跳过本进程 Tauri 窗口，彻底规避同进程跨线程同步 WM_GETTEXT 死锁
+            return 1;
+        }
         let len = GetWindowTextLengthW(hwnd);
         if len <= 3 || len > 240 {
             return 1;
@@ -180,7 +199,6 @@ pub fn get_now_playing() -> Option<String> {
             return 1;
         }
         let title = String::from_utf16_lossy(&buf[..copied as usize]);
-        let col = &mut *(lparam as *mut Collected);
         if IsWindowVisible(hwnd) != 0 {
             col.visible.push(title);
         } else {
@@ -190,6 +208,7 @@ pub fn get_now_playing() -> Option<String> {
     }
 
     let mut col = Collected {
+        self_pid: std::process::id(),
         visible: Vec::with_capacity(64),
         hidden: Vec::with_capacity(128),
     };
@@ -257,7 +276,7 @@ pub fn parse_media_title(raw: &str, music_only: bool) -> Option<String> {
                         | "音乐馆"
                 )
             {
-                return Some(format!("{} · {}", truncate_chars(clean, 28), src));
+                return Some(format!("{} · {}", truncate_chars(clean, 88), src));
             }
         }
     }
@@ -265,7 +284,7 @@ pub fn parse_media_title(raw: &str, music_only: bool) -> Option<String> {
     if t.contains(" - Spotify") {
         let clean = t.split(" - Spotify").next().unwrap_or("").trim();
         if !clean.is_empty() && clean != "Spotify" && !clean.starts_with("Spotify ") {
-            return Some(format!("{} · Spotify", truncate_chars(clean, 28)));
+            return Some(format!("{} · Spotify", truncate_chars(clean, 88)));
         }
     }
 
@@ -288,7 +307,7 @@ pub fn parse_media_title(raw: &str, music_only: bool) -> Option<String> {
             if !clean.is_empty()
                 && !matches!(clean, "哔哩哔哩" | "YouTube" | "PotPlayer" | "首页" | "动态首页")
             {
-                return Some(format!("{} · {}", truncate_chars(clean, 26), src));
+                return Some(format!("{} · {}", truncate_chars(clean, 64), src));
             }
         }
     }
@@ -308,10 +327,6 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 }
 
 pub fn classify_window(title: &str) -> &'static str {
-    let hour = Local::now().hour();
-    if hour >= 23 || hour < 5 {
-        return "late_night";
-    }
     let t = title.to_lowercase();
     if ["微信", "wechat", "qq", "telegram", "discord", "小红书", "微博", "知乎"]
         .iter()
@@ -339,7 +354,12 @@ pub fn classify_window(title: &str) -> &'static str {
     {
         "work"
     } else {
-        "other"
+        let hour = Local::now().hour();
+        if hour >= 23 || hour < 5 {
+            "late_night"
+        } else {
+            "other"
+        }
     }
 }
 
@@ -497,10 +517,16 @@ pub fn list_perchable_windows() -> Vec<WindowRect> {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+        WS_EX_TOOLWINDOW,
     };
 
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == std::process::id() {
+            return 1;
+        }
         if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
             return 1;
         }
@@ -633,14 +659,15 @@ pub fn send_media_key(_action: &str) -> bool {
     false
 }
 
-/// 将指定窗口安全钉到 Windows 桌面图标层（WorkerW）下方或还原（100% 可逆）
+/// 将指定窗口安全钉到 Windows 桌面图标层（WorkerW）下方或还原（100% 可逆，同时兼容 Win10 / Win11 23H2 及 Win11 24H2+ 新 Progman 子窗口架构）
 #[cfg(target_os = "windows")]
 pub fn set_window_as_wallpaper(hwnd_raw: isize, enable: bool) -> bool {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, FindWindowW, GetSystemMetrics, SendMessageTimeoutW,
-        SetParent, SetWindowPos, HWND_TOP, SMTO_NORMAL, SM_CXSCREEN, SM_CYSCREEN,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        EnumWindows, FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowLongW,
+        SendMessageTimeoutW, SetParent, SetWindowLongW, SetWindowPos, GWL_STYLE, HWND_TOP,
+        SMTO_NORMAL, SM_CXSCREEN, SM_CYSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_CHILD, WS_POPUP,
     };
 
     let hwnd = hwnd_raw as HWND;
@@ -653,6 +680,9 @@ pub fn set_window_as_wallpaper(hwnd_raw: isize, enable: bool) -> bool {
     unsafe {
         if !enable {
             SetParent(hwnd, std::ptr::null_mut());
+            let cur_style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let restored_style = (cur_style & !WS_CHILD) | WS_POPUP;
+            SetWindowLongW(hwnd, GWL_STYLE, restored_style as i32);
             let sw = GetSystemMetrics(SM_CXSCREEN).max(1280);
             let sh = GetSystemMetrics(SM_CYSCREEN).max(720);
             let w = (sw as f32 * 0.72) as i32;
@@ -669,7 +699,8 @@ pub fn set_window_as_wallpaper(hwnd_raw: isize, enable: bool) -> bool {
             return false;
         }
         let mut _res: usize = 0;
-        // 触发 Explorer 在 Progman 与桌面图标之间生成 WorkerW 宿主层
+        // 兼容 Win10/11 传统架构与 Win11 24H2+ Raised Desktop 架构触发 WorkerW
+        SendMessageTimeoutW(progman, 0x052C, 0xD, 1, SMTO_NORMAL, 1000, &mut _res);
         SendMessageTimeoutW(progman, 0x052C, 0, 0, SMTO_NORMAL, 1000, &mut _res);
 
         struct FindCtx {
@@ -693,13 +724,43 @@ pub fn set_window_as_wallpaper(hwnd_raw: isize, enable: bool) -> bool {
             worker: std::ptr::null_mut(),
         };
         EnumWindows(Some(enum_cb), &mut ctx as *mut FindCtx as LPARAM);
+
+        // Windows 11 24H2+ (Build 26100+) 回退：WorkerW 位于 Progman 内部作为直接子窗口
+        if ctx.worker.is_null() {
+            let worker_name = to_wide("WorkerW");
+            let child_worker = FindWindowExW(
+                progman,
+                std::ptr::null_mut(),
+                worker_name.as_ptr(),
+                std::ptr::null(),
+            );
+            if !child_worker.is_null() {
+                ctx.worker = child_worker;
+            }
+        }
+
         if ctx.worker.is_null() {
             return false;
         }
+
+        let cur_style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let child_style = (cur_style & !WS_POPUP) | WS_CHILD;
+        SetWindowLongW(hwnd, GWL_STYLE, child_style as i32);
         SetParent(hwnd, ctx.worker);
+
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
         let sw = GetSystemMetrics(SM_CXSCREEN).max(1280);
         let sh = GetSystemMetrics(SM_CYSCREEN).max(720);
-        SetWindowPos(hwnd, HWND_TOP, 0, 0, sw, sh, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            -vx,
+            -vy,
+            sw,
+            sh,
+            SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+        );
         true
     }
 }

@@ -26,11 +26,16 @@ scp "${SSH_OPTS[@]}" "$PROJ/server/nginx-liubendou.conf" "$HOST:/etc/nginx/snipp
 echo "2/3 Ensuring admin token exists and starting systemd service..."
 ssh "${SSH_OPTS[@]}" "$HOST" "
   set -e
+  getent group liubendou >/dev/null 2>&1 || groupadd --system liubendou
+  id -u liubendou >/dev/null 2>&1 || useradd --system -g liubendou --no-create-home --shell /usr/sbin/nologin liubendou
   if [[ ! -f /etc/liubendou/admin.token ]]; then
-    python3 -c 'import secrets; print(secrets.token_hex(24))' > /etc/liubendou/admin.token
-    chmod 600 /etc/liubendou/admin.token
+    (umask 077 && python3 -c 'import secrets; print(secrets.token_hex(24))' > /etc/liubendou/admin.token)
   fi
-  chmod 755 /opt/liubendou-relay/liubendou_relay.py
+  chown -R liubendou:liubendou /var/lib/liubendou-relay
+  chown root:liubendou /etc/liubendou /etc/liubendou/admin.token
+  chmod 750 /etc/liubendou
+  chmod 640 /etc/liubendou/admin.token
+  chmod 755 /opt/liubendou-relay /opt/liubendou-relay/liubendou_relay.py
   systemctl daemon-reload
   systemctl enable --now liubendou-relay
   systemctl restart liubendou-relay

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useTauriEvents } from "../lib/useTauriEvents";
 
 interface WallpaperSnapshot {
   mood: string;
@@ -40,47 +41,69 @@ const RoomWallpaperView: React.FC = () => {
     };
   }, []);
 
+  useTauriEvents(
+    {
+      "stage-mood-sync": (ev) => {
+        const p = ev.payload as { mood?: string; cortisol?: number; active_buff?: string | null };
+        setSnap((prev) => ({
+          ...prev,
+          mood: p.mood || prev.mood,
+          cortisol: typeof p.cortisol === "number" ? p.cortisol : prev.cortisol,
+          active_buff: "active_buff" in p ? (p.active_buff ?? null) : prev.active_buff,
+        }));
+      },
+      "buff-expired": () => {
+        setSnap((prev) => ({ ...prev, active_buff: null }));
+      },
+      "media-update": (ev) => {
+        const p = ev.payload as { track: string | null };
+        setSnap((prev) => ({ ...prev, now_playing: p.track }));
+      },
+      "stage-track-sync": (ev) => {
+        const p = ev.payload as { title: string; playing: boolean };
+        setSnap((prev) => ({
+          ...prev,
+          now_playing: p.playing ? p.title || prev.now_playing : null,
+        }));
+      },
+      "stage-closed": () => {
+        void import("@tauri-apps/api/core")
+          .then(({ invoke }) => invoke<WallpaperSnapshot>("get_wallpaper_snapshot"))
+          .then((s) => setSnap(s))
+          .catch(() => {});
+      },
+      "desktop-settings-updated": (ev) => {
+        const p = ev.payload as { wallpaper_quality?: string };
+        if (p?.wallpaper_quality) {
+          setSnap((prev) => ({ ...prev, quality: p.wallpaper_quality! }));
+        }
+      },
+      "room-updated": () => {
+        void import("@tauri-apps/api/core")
+          .then(({ invoke }) => invoke<WallpaperSnapshot>("get_wallpaper_snapshot"))
+          .then((s) => setSnap(s))
+          .catch(() => {});
+      },
+    },
+    isTauri
+  );
+
   useEffect(() => {
     if (!isTauri) return;
-    const unsubs: Array<() => void> = [];
+    let cancelled = false;
     const init = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        const { listen } = await import("@tauri-apps/api/event");
         const s = await invoke<WallpaperSnapshot>("get_wallpaper_snapshot");
-        setSnap(s);
-        unsubs.push(
-          await listen<{ mood: string; cortisol: number; active_buff?: string | null }>(
-            "stage-mood-sync",
-            (ev) => {
-              setSnap((prev) => ({
-                ...prev,
-                mood: ev.payload.mood || prev.mood,
-                cortisol: typeof ev.payload.cortisol === "number" ? ev.payload.cortisol : prev.cortisol,
-                active_buff: ev.payload.active_buff ?? prev.active_buff,
-              }));
-            }
-          )
-        );
-        unsubs.push(
-          await listen<{ track: string | null }>("media-update", (ev) => {
-            setSnap((prev) => ({ ...prev, now_playing: ev.payload.track }));
-          })
-        );
-        unsubs.push(
-          await listen<{ title: string; playing: boolean }>("stage-track-sync", (ev) => {
-            setSnap((prev) => ({
-              ...prev,
-              now_playing: ev.payload.playing ? ev.payload.title || prev.now_playing : null,
-            }));
-          })
-        );
+        if (!cancelled) setSnap(s);
       } catch {
         // ignore
       }
     };
     void init();
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const isJealous = snap.cortisol >= 68 || snap.mood === "yandere" || snap.active_buff === "lemon";

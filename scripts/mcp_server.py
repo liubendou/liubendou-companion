@@ -39,8 +39,18 @@ TOOLS = [
 
 
 def run_cli(args: list[str]) -> str:
-    proc = subprocess.run([sys.executable, CLI, "--json", "--yes", *args], capture_output=True, text=True, timeout=15)
-    return proc.stdout.strip() or json.dumps({"ok": False, "stderr": proc.stderr.strip()})
+    try:
+        proc = subprocess.run(
+            [sys.executable, CLI, "--json", "--yes", *args],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        return proc.stdout.strip() or json.dumps({"ok": False, "stderr": proc.stderr.strip()})
+    except subprocess.TimeoutExpired:
+        return json.dumps({"ok": False, "stderr": "CLI command timed out after 15s"})
+    except Exception as exc:
+        return json.dumps({"ok": False, "stderr": str(exc)})
 
 
 def handle(msg: dict) -> dict | None:
@@ -60,6 +70,8 @@ def handle(msg: dict) -> dict | None:
             out = run_cli(["doctor"])
         elif name == "lbd_validate_pet_pack":
             m = arguments.get("manifest")
+            if m is not None and (not isinstance(m, str) or m.startswith("-")):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid manifest path"}}
             out = run_cli(["validate-pet", m] if m else ["validate-pet"])
         else:
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}

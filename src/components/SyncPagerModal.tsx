@@ -146,7 +146,7 @@ export const SyncPagerModal: React.FC<SyncPagerModalProps> = ({
                 <div className="flex items-start gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.07] p-2.5 text-[10px] leading-relaxed text-emerald-100/90">
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
                   <span>
-                    零知识端到端加密（ChaCha20-Poly1305 + PBKDF2-60000）。你的私人暗号绝不离开本机，服务器只保存无法解读的密文。
+                    零知识端到端加密（ChaCha20-Poly1305 + PBKDF2-120000）。你的私人暗号绝不离开本机，服务器只保存无法解读的密文。
                   </span>
                 </div>
 

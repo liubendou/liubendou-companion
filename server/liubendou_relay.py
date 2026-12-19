@@ -6,6 +6,8 @@
 - 零知识原则：服务端绝不接收或解密用户的私人暗号、聊天记录或灵魂快照，所有 /sync 与 /pager 字段均为不透明密文
 """
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -70,25 +72,31 @@ class EventHub:
     def __init__(self) -> None:
         self._cond = threading.Condition()
         self._seq = 0
-        self._events: list[tuple[int, str, str]] = []
+        # (seq, event_name, channel_tag_or_empty_for_global, data_json)
+        self._events: list[tuple[int, str, str, str]] = []
 
-    def publish(self, event_name: str, payload: dict) -> int:
+    def publish(self, event_name: str, payload: dict, channel: str = "") -> int:
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         with self._cond:
             self._seq += 1
-            self._events.append((self._seq, event_name, data))
-            if len(self._events) > 120:
-                self._events = self._events[-80:]
+            self._events.append((self._seq, event_name, channel, data))
+            if len(self._events) > 160:
+                self._events = self._events[-100:]
             self._cond.notify_all()
             return self._seq
 
-    def wait_since(self, last_seq: int, timeout: float = 25.0) -> list[tuple[int, str, str]]:
+    def wait_since(
+        self, last_seq: int, channel: str = "", timeout: float = 25.0
+    ) -> list[tuple[int, str, str]]:
+        def _match(e: tuple[int, str, str, str]) -> bool:
+            return e[0] > last_seq and (e[2] == "" or (channel != "" and e[2] == channel))
+
         with self._cond:
-            items = [e for e in self._events if e[0] > last_seq]
+            items = [(e[0], e[1], e[3]) for e in self._events if _match(e)]
             if items:
                 return items
             self._cond.wait(timeout=timeout)
-            return [e for e in self._events if e[0] > last_seq]
+            return [(e[0], e[1], e[3]) for e in self._events if _match(e)]
 
     @property
     def seq(self) -> int:
@@ -97,16 +105,28 @@ class EventHub:
 
 
 HUB = EventHub()
+SSE_SEM = threading.BoundedSemaphore(256)
 
 
-# 简单滑动窗口 IP 限流（防滥用）
+def mailbox_sse_channel(mb: str) -> str:
+    return hashlib.sha256(f"lbd-sse-chan-v2:{mb}".encode("utf-8")).hexdigest()[:32]
+
+
+# 简单滑动窗口 IP 限流（防滥用 + 定期回收过期桶防内存增长）
 RATE_LOCK = threading.Lock()
 RATE_BUCKETS: dict[str, list[float]] = {}
+LAST_SWEEP: float = 0.0
 
 
 def allow_rate(ip: str, limit: int = 120, window: float = 60.0) -> bool:
+    global LAST_SWEEP
     now = time.monotonic()
     with RATE_LOCK:
+        if now - LAST_SWEEP > 120.0 or len(RATE_BUCKETS) > 4096:
+            LAST_SWEEP = now
+            stale = [k for k, v in RATE_BUCKETS.items() if not v or now - v[-1] >= window]
+            for k in stale:
+                RATE_BUCKETS.pop(k, None)
         arr = [t for t in RATE_BUCKETS.get(ip, []) if now - t < window]
         if len(arr) >= limit:
             RATE_BUCKETS[ip] = arr
@@ -130,13 +150,19 @@ def read_admin_token() -> str:
 
 class RelayHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 20
 
     def log_message(self, fmt: str, *args) -> None:
         return
 
     def _client_ip(self) -> str:
-        fwd = self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        return fwd or self.client_address[0]
+        # 仅当请求来自本机反向代理 (127.0.0.1/::1) 时才信任 X-Real-IP，杜绝伪造 X-Forwarded-For 绕过限流
+        peer = self.client_address[0]
+        if peer in ("127.0.0.1", "::1"):
+            real_ip = (self.headers.get("X-Real-IP") or "").strip()
+            if real_ip:
+                return real_ip
+        return peer
 
     def _send_json(self, code: int, obj: dict) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -173,15 +199,19 @@ class RelayHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
 
         if path == "/api/health":
-            self._send_json(200, {"ok": True, "service": "liubendou-relay", "version": "0.7.0"})
-            return
-
-        if path == "/api/events":
-            self._handle_sse()
+            self._send_json(200, {"ok": True, "service": "liubendou-relay", "version": "0.11.0"})
             return
 
         if not allow_rate(self._client_ip(), 180, 60.0):
             self._send_json(429, {"error": "rate_limited"})
+            return
+
+        if path == "/api/events":
+            chan = str(qs.get("ch", [""])[0]).strip()
+            if chan and not RE_MAILBOX.match(chan):
+                self._send_json(400, {"error": "invalid_channel"})
+                return
+            self._handle_sse(chan)
             return
 
         if path.startswith("/api/sync/"):
@@ -250,7 +280,7 @@ class RelayHandler(BaseHTTPRequestHandler):
                 return
             expected = read_admin_token()
             got = (self.headers.get("X-Admin-Token") or "").strip()
-            if not expected or got != expected:
+            if not expected or not hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
                 self._send_json(403, {"error": "invalid_token"})
                 return
             data = self._read_json(4096) or {}
@@ -274,7 +304,9 @@ class RelayHandler(BaseHTTPRequestHandler):
                 return
             dev = str(data.get("device_id", ""))[:64]
             now = int(time.time())
+            stale_cutoff = now - 60 * 86400
             with DB_LOCK:
+                CONN.execute("DELETE FROM sync_blobs WHERE updated_at < ?", (stale_cutoff,))
                 CONN.execute(
                     """
                     INSERT INTO sync_blobs (mailbox_id, device_id, blob, updated_at)
@@ -287,7 +319,7 @@ class RelayHandler(BaseHTTPRequestHandler):
                     (mb, dev, data["blob"], now),
                 )
                 CONN.commit()
-            HUB.publish("mailbox", {"type": "sync", "mb": mb[:12]})
+            HUB.publish("mailbox", {"type": "sync"}, channel=mailbox_sse_channel(mb))
             self._send_json(200, {"ok": True, "updated_at": now})
             return
 
@@ -325,7 +357,7 @@ class RelayHandler(BaseHTTPRequestHandler):
                     (mb, mb),
                 )
                 CONN.commit()
-            HUB.publish("mailbox", {"type": "pager", "mb": mb[:12], "dir": direction, "id": msg_id})
+            HUB.publish("mailbox", {"type": "pager", "dir": direction, "id": msg_id}, channel=mailbox_sse_channel(mb))
             self._send_json(200, {"ok": True, "id": msg_id})
             return
 
@@ -342,34 +374,38 @@ class RelayHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "invalid_fields"})
                 return
             now = int(time.time())
+            cutoff = now - 7 * 86400
             with DB_LOCK:
+                CONN.execute("DELETE FROM friend_cards WHERE created_at < ?", (cutoff,))
                 cur = CONN.execute(
                     "INSERT INTO friend_cards (to_code, from_name, message, mood, created_at) VALUES (?, ?, ?, ?, ?)",
                     (code, from_name, message, mood, now),
                 )
                 cid = cur.lastrowid
                 CONN.commit()
-            HUB.publish("friend", {"type": "friend", "code": code[:4], "id": cid})
             self._send_json(200, {"ok": True, "id": cid})
             return
 
         self._send_json(404, {"error": "not_found"})
 
-    def _handle_sse(self) -> None:
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache, no-store")
-        self.send_header("Connection", "keep-alive")
-        self.send_header("X-Accel-Buffering", "no")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
-
-        last_seq = HUB.seq
+    def _handle_sse(self, channel: str = "") -> None:
+        if not SSE_SEM.acquire(blocking=False):
+            self._send_json(503, {"error": "sse_busy"})
+            return
         try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+
+            last_seq = HUB.seq
             self.wfile.write(b": connected\n\n")
             self.wfile.flush()
             while True:
-                events = HUB.wait_since(last_seq, timeout=25.0)
+                events = HUB.wait_since(last_seq, channel=channel, timeout=25.0)
                 if not events:
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
@@ -381,6 +417,8 @@ class RelayHandler(BaseHTTPRequestHandler):
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
+        finally:
+            SSE_SEM.release()
 
 
 def main() -> None:
