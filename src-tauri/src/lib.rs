@@ -4,6 +4,7 @@ pub mod crypto;
 pub mod desktop;
 pub mod diag;
 pub mod dream;
+pub mod dwm_mirror;
 pub mod emotion;
 pub mod layered_fx;
 pub mod llm;
@@ -193,6 +194,32 @@ fn load_v14_fx_config(db: &MemoryStore) -> V14FxConfig {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct V15Config {
+    pub dwm_mirror_enabled: bool,
+    pub dream_capsule_enabled: bool,
+    pub close_rescue_enabled: bool,
+}
+
+impl Default for V15Config {
+    fn default() -> Self {
+        Self {
+            dwm_mirror_enabled: true,
+            dream_capsule_enabled: true,
+            close_rescue_enabled: true,
+        }
+    }
+}
+
+const V15_CONFIG_KV_KEY: &str = "v15_config_v1";
+const DREAM_CAPSULE_LAST_DATE_KV_KEY: &str = "last_dream_capsule_date_v1";
+
+fn load_v15_config(db: &MemoryStore) -> V15Config {
+    db.get_kv(V15_CONFIG_KV_KEY)
+        .and_then(|raw| serde_json::from_str::<V15Config>(&raw).ok())
+        .unwrap_or_default()
+}
+
 pub struct AppState {
     pub hormones: Mutex<HormoneState>,
     pub db: Mutex<MemoryStore>,
@@ -202,7 +229,9 @@ pub struct AppState {
     pub prebake: Mutex<prebake::PrebakeStore>,
     pub roamer: Arc<roamer::RoamerController>,
     pub layered_fx: layered_fx::LayeredFxController,
+    pub dwm_mirror: dwm_mirror::DwmMirrorController,
     pub v14_fx_config: Mutex<V14FxConfig>,
+    pub v15_config: Mutex<V15Config>,
     pub portal_state: Mutex<roamer::PortalState>,
     pub dream_busy: Arc<AtomicBool>,
     pub chat_lock: tokio::sync::Mutex<()>,
@@ -315,7 +344,7 @@ pub(crate) fn trigger_peek_line(app: &tauri::AppHandle, line: &str, mood: &str) 
 }
 
 fn show_note_window(app: &tauri::AppHandle, note: &StickyNote) {
-    if desktop::is_boss_hidden() || window_watch::is_fullscreen_app_active() {
+    if desktop::is_boss_hidden() || screen_coords::is_fullscreen_or_busy() {
         return;
     }
     if let Some(win) = app.get_webview_window("note") {
@@ -2070,6 +2099,148 @@ fn get_v14_fx_config(state: State<'_, AppState>) -> V14FxConfig {
         .unwrap_or_default()
 }
 
+// --- v0.15.0《活镜与撕页》新增命令 ---
+
+#[tauri::command]
+fn get_v15_config(state: State<'_, AppState>) -> V15Config {
+    state
+        .v15_config
+        .lock()
+        .map(|c| c.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn set_v15_config(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    dwm_mirror_enabled: bool,
+    dream_capsule_enabled: bool,
+    close_rescue_enabled: bool,
+) -> Result<V15Config, String> {
+    let cfg = V15Config {
+        dwm_mirror_enabled,
+        dream_capsule_enabled,
+        close_rescue_enabled,
+    };
+    {
+        let mut slot = state.v15_config.lock().map_err(|e| e.to_string())?;
+        *slot = cfg.clone();
+    }
+    if let Ok(json) = serde_json::to_string(&cfg) {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_kv(V15_CONFIG_KV_KEY, &json);
+    }
+    if !dwm_mirror_enabled {
+        state.dwm_mirror.stop_mirror(&app);
+    }
+    let _ = app.emit("v15-config-updated", &cfg);
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn trigger_dwm_mirror(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    duration_ms: Option<u32>,
+    crop_corner: Option<String>,
+) -> Result<dwm_mirror::DwmMirrorStatus, String> {
+    let enabled = state
+        .v15_config
+        .lock()
+        .map(|c| c.dwm_mirror_enabled)
+        .unwrap_or(true);
+    if !enabled {
+        return Err("爪间活镜开关已关闭".to_string());
+    }
+    state
+        .dwm_mirror
+        .start_mirror(&app, duration_ms.unwrap_or(dwm_mirror::DEFAULT_MIRROR_MS), crop_corner)
+}
+
+#[tauri::command]
+fn stop_dwm_mirror(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<dwm_mirror::DwmMirrorStatus, String> {
+    Ok(state.dwm_mirror.stop_mirror(&app))
+}
+
+#[tauri::command]
+fn get_dwm_mirror_status(state: State<'_, AppState>) -> dwm_mirror::DwmMirrorStatus {
+    state.dwm_mirror.get_status()
+}
+
+#[tauri::command]
+fn trigger_close_rescue_demo(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    state.dwm_mirror.trigger_close_rescue_demo(&app)
+}
+
+#[tauri::command]
+fn get_ambient_palette(state: State<'_, AppState>) -> vision::AmbientPaletteInfo {
+    let db = state.db.lock().unwrap();
+    vision::load_ambient_palette(&db)
+}
+
+pub(crate) fn trigger_dream_capsule_inner(
+    app: &tauri::AppHandle,
+    force_demo: bool,
+) -> Result<StickyNote, String> {
+    if desktop::is_boss_hidden() {
+        return Err("老板键已开启，已静默".to_string());
+    }
+    if !force_demo && screen_coords::is_fullscreen_or_busy() {
+        return Err("检测到全屏或演示模式，已自动避让".to_string());
+    }
+
+    let state = app.state::<AppState>();
+    let now_local = Local::now();
+    let dawn_stamp = format!("{} · 昨夜余温", now_local.format("%H:%M"));
+
+    let note = {
+        let db = state.db.lock().unwrap();
+        let pal_info = vision::load_ambient_palette(&db);
+
+        let body = if let Some(d) = db.latest_unread_dream() {
+            let excerpt: String = d.content.trim().chars().take(92).collect();
+            format!("（凌晨替你折好的一角梦）\n{}", excerpt)
+        } else if let Some(hint) = dream::build_subconscious_memory_hint(&db) {
+            format!("（你睡着以后，我还把白天那句留在了纸边）\n{}", hint)
+        } else {
+            "凌晨三点屏幕暗下去以后，桌面只剩台灯一点点暖光。\n怕你早起找不到我，就偷偷把昨夜的余温折进这张便签里啦——醒来记得摸摸我。".to_string()
+        };
+
+        let meta = memory::DreamCapsuleMeta {
+            is_capsule: true,
+            palette: pal_info.palette,
+            dawn_stamp,
+            palette_source: pal_info.source,
+            whisper_hint: "按住右下折角轻轻撕开昨夜的梦…".to_string(),
+        };
+
+        let mut created = db
+            .create_sticky_note(&body, "shy")
+            .ok_or_else(|| "创建凌晨三点时光便签失败".to_string())?;
+        db.save_dream_capsule_meta(created.id, &meta);
+        created.capsule = Some(meta);
+        created
+    };
+
+    show_note_window(app, &note);
+    Ok(note)
+}
+
+#[tauri::command]
+fn trigger_dream_capsule(
+    app: tauri::AppHandle,
+    force_demo: Option<bool>,
+) -> Result<StickyNote, String> {
+    trigger_dream_capsule_inner(&app, force_demo.unwrap_or(false))
+}
+
 #[tauri::command]
 fn get_weekly_report(state: State<'_, AppState>) -> weekly_report::WeeklyReportData {
     // 严格遵守 hormones -> db 锁序克隆，绝不唤醒休眠 4B
@@ -2281,8 +2452,10 @@ pub fn run() {
             let initial_roamer = store.get_kv("roamer_enabled").as_deref() == Some("1");
             let initial_audio_meter = store.get_kv("audio_meter_enabled").as_deref() != Some("0");
             let initial_v14_cfg = load_v14_fx_config(&store);
+            let initial_v15_cfg = load_v15_config(&store);
             let roamer_ctrl = Arc::new(roamer::RoamerController::new(initial_roamer));
             let layered_fx_ctrl = layered_fx::LayeredFxController::new();
+            let dwm_mirror_ctrl = dwm_mirror::DwmMirrorController::new();
 
             app.manage(audio_meter::AudioMeterState::new(initial_audio_meter));
             app.manage(AppState {
@@ -2294,7 +2467,9 @@ pub fn run() {
                 prebake: Mutex::new(prebake::PrebakeStore::default()),
                 roamer: Arc::clone(&roamer_ctrl),
                 layered_fx: layered_fx_ctrl.clone(),
+                dwm_mirror: dwm_mirror_ctrl,
                 v14_fx_config: Mutex::new(initial_v14_cfg),
+                v15_config: Mutex::new(initial_v15_cfg),
                 portal_state: Mutex::new(roamer::PortalState::default()),
                 dream_busy: Arc::new(AtomicBool::new(false)),
                 chat_lock: tokio::sync::Mutex::new(()),
@@ -2451,6 +2626,7 @@ pub fn run() {
             desktop::spawn_desktop_sense_loop(app.handle().clone());
             prebake::spawn_prebake_loop(app.handle().clone());
             audio_meter::spawn_audio_meter_thread(app.handle().clone());
+            dwm_mirror::DwmMirrorController::spawn_close_rescue_loop(app.handle().clone());
 
             // 3. 启动后 7 秒：到期惦记提醒 + 记忆回声（每日最多一次）+ 便签
             let handle_note = app.handle().clone();
@@ -2537,6 +2713,7 @@ pub fn run() {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
                 let mut fast_tick: u64 = 0;
                 let mut tick_count: u64 = 0;
+                let mut peak_long_idle_sec: u64 = 0;
                 loop {
                     interval.tick().await;
                     fast_tick += 1;
@@ -2644,6 +2821,42 @@ pub fn run() {
                     let raw_media = window_watch::get_now_playing();
                     let idle_sec = window_watch::get_idle_seconds();
 
+                    // v0.15.0：久置唤醒侦测（闲置 >= 4 小时后骤降 < 15s -> 当日首次自动贴凌晨三点时光便签）
+                    let mut fired_dream_capsule = false;
+                    if idle_sec >= 14_400 {
+                        peak_long_idle_sec = peak_long_idle_sec.max(idle_sec);
+                    } else if idle_sec < 15 && peak_long_idle_sec >= 14_400 {
+                        peak_long_idle_sec = 0;
+                        let today_key = Local::now().format("%Y-%m-%d").to_string();
+                        let cap_on = state
+                            .v15_config
+                            .lock()
+                            .map(|c| c.dream_capsule_enabled)
+                            .unwrap_or(false);
+                        if cap_on
+                            && !desktop::is_boss_hidden()
+                            && !screen_coords::is_fullscreen_or_busy()
+                        {
+                            let should_fire = {
+                                let db = state.db.lock().unwrap();
+                                if db.get_kv(DREAM_CAPSULE_LAST_DATE_KV_KEY).as_deref() != Some(&today_key) {
+                                    db.set_kv(DREAM_CAPSULE_LAST_DATE_KV_KEY, &today_key);
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if should_fire {
+                                fired_dream_capsule = true;
+                                let h_cap = handle.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                                    let _ = trigger_dream_capsule_inner(&h_cap, false);
+                                });
+                            }
+                        }
+                    }
+
                     let (media_snap, media_changed, repeat_milestone) =
                         state.media.lock().unwrap().update(raw_media);
                     if media_changed {
@@ -2651,7 +2864,11 @@ pub fn run() {
                     }
 
                     // AFK 离座检测：离开 >= 12 分钟（720秒）后回到电脑，自动贴手写便签
-                    let away_note_minutes: Option<u64> = {
+                    let away_note_minutes: Option<u64> = if fired_dream_capsule {
+                        let mut fw = state.fourth_wall.lock().unwrap();
+                        fw.peak_away_sec = 0;
+                        None
+                    } else {
                         let mut fw = state.fourth_wall.lock().unwrap();
                         if idle_sec >= 60 {
                             fw.peak_away_sec = fw.peak_away_sec.max(idle_sec);
@@ -3113,6 +3330,14 @@ pub fn run() {
             get_portal_status,
             set_v14_fx_config,
             get_v14_fx_config,
+            get_v15_config,
+            set_v15_config,
+            trigger_dwm_mirror,
+            stop_dwm_mirror,
+            get_dwm_mirror_status,
+            trigger_close_rescue_demo,
+            trigger_dream_capsule,
+            get_ambient_palette,
             get_weekly_report,
             list_story_seeds,
             save_story_seed,

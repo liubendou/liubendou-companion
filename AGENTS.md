@@ -1,9 +1,10 @@
-# AGENTS.md — Liubendou Companion (六本豆) v0.14.0
+# AGENTS.md — Liubendou Companion (六本豆) v0.15.0
 
 ## Common Commands
 - Environment check: `python3 scripts/liubendou_cli.py --json --yes doctor`
 - Validate pet manifest: `python3 scripts/liubendou_cli.py --json --yes validate-pet`
 - v0.14 web/wiring smoke test: `node scripts/test_v14_web.mjs`
+- v0.15 web/wiring smoke test: `node scripts/test_v15_web.mjs`
 - Frontend build: `npm ci && npm run build`
 - Reproducible metrics: `python3 benchmarks/measure_repo.py --json --yes`
 - Windows Rust check: `cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnu --release --locked`

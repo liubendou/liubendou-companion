@@ -1,6 +1,6 @@
 {
   "name": "liubendou-companion",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Local-first Windows AI desktop companion built with Tauri 2, React 19, and llama.cpp (4B GGUF). Features 8 transparent/layered windows (chat, edge-peeker, sticky notes, roaming pet, 4-theme audio-reactive music stage, Dynamic Island, desktop prankster, live attic wallpaper), 7-hormone emotion engine, 36 secret exchanges, 3D room, memory star map, opt-in E2E pager relay, and offline SQLite memory.",
   "license": "AGPL-3.0-only",
   "author": "liubendou <liubendou@users.noreply.github.com>",

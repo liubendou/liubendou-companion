@@ -50,6 +50,17 @@ pub struct DiaryEntry {
     pub created_at: String,
 }
 
+pub const DREAM_CAPSULE_META_KV_KEY: &str = "active_dream_capsule_meta_v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DreamCapsuleMeta {
+    pub is_capsule: bool,
+    pub palette: [String; 3],
+    pub dawn_stamp: String,
+    pub palette_source: String,
+    pub whisper_hint: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StickyNote {
     pub id: i64,
@@ -59,6 +70,8 @@ pub struct StickyNote {
     pub torn: bool,
     #[serde(default)]
     pub note_kind: String, // "text" | "doodle_heart" | "doodle_news" | "doodle_deed"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capsule: Option<DreamCapsuleMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -793,11 +806,45 @@ impl MemoryStore {
             created_at: now,
             torn: false,
             note_kind: note_kind.to_string(),
+            capsule: None,
         })
     }
 
+    pub fn save_dream_capsule_meta(&self, note_id: i64, meta: &DreamCapsuleMeta) {
+        #[derive(Serialize)]
+        struct StoredMeta<'a> {
+            note_id: i64,
+            meta: &'a DreamCapsuleMeta,
+        }
+        if let Ok(json) = serde_json::to_string(&StoredMeta { note_id, meta }) {
+            self.set_kv(DREAM_CAPSULE_META_KV_KEY, &json);
+        }
+    }
+
+    pub fn load_dream_capsule_meta(&self, note_id: i64) -> Option<DreamCapsuleMeta> {
+        #[derive(Deserialize)]
+        struct StoredMeta {
+            note_id: i64,
+            meta: DreamCapsuleMeta,
+        }
+        let raw = self.get_kv(DREAM_CAPSULE_META_KV_KEY)?;
+        let parsed = serde_json::from_str::<StoredMeta>(&raw).ok()?;
+        if parsed.note_id == note_id {
+            Some(parsed.meta)
+        } else {
+            None
+        }
+    }
+
+    pub fn clear_dream_capsule_meta_if_match(&self, note_id: i64) {
+        if self.load_dream_capsule_meta(note_id).is_some() {
+            self.del_kv(DREAM_CAPSULE_META_KV_KEY);
+        }
+    }
+
     pub fn get_active_sticky_note(&self) -> Option<StickyNote> {
-        self.conn
+        let mut note = self
+            .conn
             .query_row(
                 "SELECT id, note_text, mood, created_at, torn, COALESCE(note_kind, 'text') FROM sticky_notes WHERE torn = 0 ORDER BY id DESC LIMIT 1",
                 [],
@@ -809,10 +856,13 @@ impl MemoryStore {
                         created_at: r.get(3)?,
                         torn: r.get::<_, i64>(4)? != 0,
                         note_kind: r.get(5)?,
+                        capsule: None,
                     })
                 },
             )
-            .ok()
+            .ok()?;
+        note.capsule = self.load_dream_capsule_meta(note.id);
+        Some(note)
     }
 
     pub fn tear_sticky_note(&self, id: i64) -> Option<String> {
@@ -827,6 +877,7 @@ impl MemoryStore {
         let _ = self
             .conn
             .execute("UPDATE sticky_notes SET torn = 1 WHERE id = ?1", params![id]);
+        self.clear_dream_capsule_meta_if_match(id);
         let day_label = chrono::Local::now().format("%m月%d日").to_string();
         let now_ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let single_line = text.replace('\n', " ");

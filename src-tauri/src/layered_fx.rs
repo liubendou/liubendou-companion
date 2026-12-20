@@ -36,6 +36,7 @@ struct TriggerReq {
     text_hint: Option<String>,
     edge: Option<String>,
     y_ratio: Option<f32>,
+    frame_rect: Option<(i32, i32, i32, i32)>, // inner DWM mirror (x, y, w, h)
     app: AppHandle,
 }
 
@@ -76,6 +77,8 @@ fn validate_kind(kind: &str) -> Result<&'static str, String> {
         "cursor_elastic_leash" => Ok("cursor_elastic_leash"),
         "beat_glass_ripple" => Ok("beat_glass_ripple"),
         "portal_edge_ripple" => Ok("portal_edge_ripple"),
+        "polaroid_mirror_frame" => Ok("polaroid_mirror_frame"),
+        "close_rescue_sign" => Ok("close_rescue_sign"),
         _ => Err(format!("不支持的桌面覆盖层特效类型: {}", kind)),
     }
 }
@@ -190,6 +193,38 @@ impl LayeredFxController {
         self.trigger_internal(app, "cursor_elastic_leash", ms, None, None, None)
     }
 
+    /// v0.15.0：触发「爪间活镜」拍立得镂空纸相框（<= 320×260，中央完全透明露出下方 DWM Thumbnail）
+    pub fn trigger_polaroid_mirror_frame(
+        &self,
+        app: &AppHandle,
+        inner_x: i32,
+        inner_y: i32,
+        inner_w: i32,
+        inner_h: i32,
+        duration_ms: u32,
+    ) -> Result<String, String> {
+        let ms = duration_ms.clamp(MIN_DURATION_MS, 30_000);
+        self.trigger_internal_with_rect(
+            app,
+            "polaroid_mirror_frame",
+            ms,
+            None,
+            None,
+            None,
+            Some((inner_x, inner_y, inner_w, inner_h)),
+        )
+    }
+
+    /// v0.15.0：触发「未保存关窗小救星」暖黄举牌 `Ctrl+S!`（<= 280×160，2.6s 自动淡出释放 0 KB）
+    pub fn trigger_close_rescue_sign(
+        &self,
+        app: &AppHandle,
+        duration_ms: u32,
+    ) -> Result<String, String> {
+        let ms = duration_ms.clamp(MIN_DURATION_MS, 4_000);
+        self.trigger_internal(app, "close_rescue_sign", ms, None, None, None)
+    }
+
     fn trigger_internal(
         &self,
         app: &AppHandle,
@@ -199,8 +234,26 @@ impl LayeredFxController {
         edge: Option<String>,
         y_ratio: Option<f32>,
     ) -> Result<String, String> {
+        self.trigger_internal_with_rect(app, kind, duration_ms, text_hint, edge, y_ratio, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn trigger_internal_with_rect(
+        &self,
+        app: &AppHandle,
+        kind: &str,
+        duration_ms: u32,
+        text_hint: Option<String>,
+        edge: Option<String>,
+        y_ratio: Option<f32>,
+        frame_rect: Option<(i32, i32, i32, i32)>,
+    ) -> Result<String, String> {
         let canonical = validate_kind(kind)?;
-        let clamped_ms = clamp_duration_ms(duration_ms);
+        let clamped_ms = if canonical == "polaroid_mirror_frame" {
+            duration_ms.clamp(MIN_DURATION_MS, 30_000)
+        } else {
+            clamp_duration_ms(duration_ms)
+        };
 
         // 锁外检查老板键与全屏/忙碌状态
         if crate::desktop::is_boss_hidden() {
@@ -226,6 +279,7 @@ impl LayeredFxController {
                     text_hint,
                     edge,
                     y_ratio,
+                    frame_rect,
                     app: app.clone(),
                 });
             }
@@ -235,7 +289,7 @@ impl LayeredFxController {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (clamped_ms, canonical, text_hint, edge, y_ratio);
+            let _ = (clamped_ms, canonical, text_hint, edge, y_ratio, frame_rect);
             Err("纯 Win32 桌面覆盖层仅支持 Windows".to_string())
         }
     }
@@ -1449,6 +1503,8 @@ mod win32_impl {
                 "cursor_elastic_leash" => run_elastic_leash_session(&inner, &class_w, hinst, &req),
                 "beat_glass_ripple" => run_glass_ripple_session(&inner, &class_w, hinst, &req, false),
                 "portal_edge_ripple" => run_glass_ripple_session(&inner, &class_w, hinst, &req, true),
+                "polaroid_mirror_frame" => run_polaroid_mirror_frame_session(&inner, &class_w, hinst, &req),
+                "close_rescue_sign" => run_close_rescue_sign_session(&inner, &class_w, hinst, &req),
                 _ => {}
             }
         }
@@ -2093,6 +2149,356 @@ mod win32_impl {
         drop(win);
         emit_fx_event(&req.app, kind_name, "end", 0);
     }
+
+    fn run_polaroid_mirror_frame_session(
+        inner: &LayeredFxInner,
+        class_w: &[u16],
+        hinst: HINSTANCE,
+        req: &TriggerReq,
+    ) {
+        let Some(mut win) = LayeredWindow::create(class_w, hinst) else {
+            return;
+        };
+        let (ix, iy, iw, ih) = req.frame_rect.unwrap_or((800, 420, 240, 135));
+        let (outer_x, outer_y, outer_w, outer_h, hole_lx, hole_ly, hole_w, hole_h) =
+            compute_polaroid_frame_layout(ix, iy, iw, ih);
+        let Some(mut dib) = DibSurface::new(outer_w, outer_h) else {
+            return;
+        };
+
+        emit_fx_event(&req.app, "polaroid_mirror_frame", "start", 0);
+        win.ensure_shown_no_activate();
+
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(req.duration_ms.clamp(MIN_DURATION_MS, 30_000) as u64);
+        let mut frame: u64 = 0;
+
+        while Instant::now() < deadline {
+            pump_messages();
+            if should_abort(inner, req.gen, frame) {
+                break;
+            }
+            frame = frame.wrapping_add(1);
+            let t_sec = start.elapsed().as_secs_f32();
+            let (buf, w, h) = dib.clear_and_slice();
+            render_polaroid_mirror_frame_bgra(buf, w, w, h, hole_lx, hole_ly, hole_w, hole_h, t_sec);
+            dib.present(win.hwnd, outer_x, outer_y);
+            std::thread::sleep(Duration::from_millis(45));
+        }
+
+        drop(dib);
+        drop(win);
+        emit_fx_event(&req.app, "polaroid_mirror_frame", "end", 0);
+    }
+
+    fn run_close_rescue_sign_session(
+        inner: &LayeredFxInner,
+        class_w: &[u16],
+        hinst: HINSTANCE,
+        req: &TriggerReq,
+    ) {
+        let Some(mut win) = LayeredWindow::create(class_w, hinst) else {
+            return;
+        };
+        let sign_w = CLOSE_RESCUE_W;
+        let sign_h = CLOSE_RESCUE_H;
+        let Some(mut dib) = DibSurface::new(sign_w, sign_h) else {
+            return;
+        };
+
+        let cursor = crate::window_watch::get_cursor_pos().unwrap_or((960, 260));
+        let mon = crate::screen_coords::monitor_for_point(cursor.0, cursor.1);
+        let rect_x = (cursor.0 - sign_w - 10).clamp(mon.work_left + 8, (mon.work_right - sign_w - 8).max(mon.work_left + 8));
+        let rect_y = (cursor.1 + 18).clamp(mon.work_top + 8, (mon.work_bottom - sign_h - 8).max(mon.work_top + 8));
+
+        let dur_ms = req.duration_ms.clamp(MIN_DURATION_MS, 4_000);
+        let dur_sec = dur_ms as f32 / 1000.0;
+
+        emit_fx_event(&req.app, "close_rescue_sign", "start", 0);
+        win.ensure_shown_no_activate();
+
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(dur_ms as u64);
+        let mut frame: u64 = 0;
+
+        while Instant::now() < deadline {
+            pump_messages();
+            if should_abort(inner, req.gen, frame) {
+                break;
+            }
+            frame = frame.wrapping_add(1);
+            let t_sec = start.elapsed().as_secs_f32();
+            let (buf, w, h) = dib.clear_and_slice();
+            render_close_rescue_sign_bgra(buf, w, w, h, t_sec, dur_sec);
+            dib.present(win.hwnd, rect_x, rect_y);
+            std::thread::sleep(Duration::from_millis(32));
+        }
+
+        drop(dib);
+        drop(win);
+        emit_fx_event(&req.app, "close_rescue_sign", "end", 0);
+    }
+}
+
+// ============================================================================
+// v0.15.0《活镜与撕页》纯 Rust 软绘：
+// - `polaroid_mirror_frame`（<= 320×260，中央挖空 alpha == 0 露出下方 DWM Thumbnail）
+// - `close_rescue_sign`（<= 280×160，暖黄警告牌 + 内置点阵 `Ctrl+S!` + 小爪子）
+// ============================================================================
+
+#[allow(dead_code)]
+pub(crate) const MAX_POLAROID_W: i32 = 320;
+#[allow(dead_code)]
+pub(crate) const MAX_POLAROID_H: i32 = 260;
+#[allow(dead_code)]
+pub(crate) const CLOSE_RESCUE_W: i32 = 200;
+#[allow(dead_code)]
+pub(crate) const CLOSE_RESCUE_H: i32 = 104;
+
+/// 计算拍立得相框外框与挖空洞局部坐标（严格 `<= 320×260`）
+#[allow(dead_code)]
+pub(crate) fn compute_polaroid_frame_layout(
+    inner_x: i32,
+    inner_y: i32,
+    inner_w: i32,
+    inner_h: i32,
+) -> (i32, i32, i32, i32, usize, usize, usize, usize) {
+    let hw = inner_w.clamp(80, 240);
+    let hh = inner_h.clamp(60, 160);
+    let pad_side = 18;
+    let pad_top = 26;
+    let pad_bottom = 44;
+    let outer_w = (hw + pad_side * 2).clamp(120, MAX_POLAROID_W);
+    let outer_h = (hh + pad_top + pad_bottom).clamp(120, MAX_POLAROID_H);
+    let hole_lx = ((outer_w - hw) / 2).max(8) as usize;
+    let hole_ly = pad_top.min(outer_h - hh - 12).max(8) as usize;
+    (
+        inner_x - hole_lx as i32,
+        inner_y - hole_ly as i32,
+        outer_w,
+        outer_h,
+        hole_lx,
+        hole_ly,
+        hw as usize,
+        hh as usize,
+    )
+}
+
+#[allow(dead_code)]
+fn draw_filled_round_rect(
+    buf: &mut [u8],
+    stride_px: usize,
+    w: usize,
+    h: usize,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    radius: f32,
+    r: u8,
+    g: u8,
+    b: u8,
+    alpha: f32,
+) {
+    let ix0 = x0.floor().max(0.0) as i32;
+    let iy0 = y0.floor().max(0.0) as i32;
+    let ix1 = x1.ceil().min(w as f32 - 1.0) as i32;
+    let iy1 = y1.ceil().min(h as f32 - 1.0) as i32;
+    let cx = (x0 + x1) * 0.5;
+    let cy = (y0 + y1) * 0.5;
+    let hw = ((x1 - x0) * 0.5 - radius).max(0.0);
+    let hh = ((y1 - y0) * 0.5 - radius).max(0.0);
+    for py in iy0..=iy1 {
+        let dy = (py as f32 + 0.5 - cy).abs() - hh;
+        for px in ix0..=ix1 {
+            let dx = (px as f32 + 0.5 - cx).abs() - hw;
+            let qx = dx.max(0.0);
+            let qy = dy.max(0.0);
+            let sdf = (qx * qx + qy * qy).sqrt() + dx.max(dy).min(0.0) - radius;
+            if sdf <= 1.2 {
+                let cov = 1.0 - smoothstep(-0.6, 1.2, sdf);
+                blend_premul(buf, stride_px, w, h, px, py, r, g, b, alpha * cov);
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn draw_cute_paw(buf: &mut [u8], stride_px: usize, w: usize, h: usize, cx: f32, cy: f32, scale: f32, alpha: f32) {
+    // 软白毛绒爪轮廓
+    draw_aa_disc(buf, stride_px, w, h, cx, cy, 11.0 * scale, 1.6, 255, 250, 245, alpha);
+    // 粉红肉垫
+    draw_aa_disc(buf, stride_px, w, h, cx, cy + 2.0 * scale, 5.2 * scale, 1.1, 251, 146, 168, alpha * 0.92);
+    for (ox, oy) in [(-5.4, -3.5), (-1.9, -5.6), (1.9, -5.6), (5.4, -3.5)] {
+        draw_aa_disc(
+            buf,
+            stride_px,
+            w,
+            h,
+            cx + ox * scale,
+            cy + oy * scale,
+            2.3 * scale,
+            0.9,
+            251,
+            146,
+            168,
+            alpha * 0.90,
+        );
+    }
+}
+
+/// 拍立得挖空纸相框：四周暖白纸边 + 顶部半透明胶带 + 底部抓框小爪子；**中央洞内强制清零 alpha == 0**
+#[allow(dead_code)]
+pub(crate) fn render_polaroid_mirror_frame_bgra(
+    buf: &mut [u8],
+    stride_px: usize,
+    w: usize,
+    h: usize,
+    hole_x: usize,
+    hole_y: usize,
+    hole_w: usize,
+    hole_h: usize,
+    t_sec: f32,
+) {
+    let pulse = 0.88 + 0.12 * (t_sec * 3.1).sin();
+    // 1) 柔和外边框阴影层
+    draw_filled_round_rect(buf, stride_px, w, h, 3.0, 10.0, w as f32 - 3.0, h as f32 - 2.0, 12.0, 15, 23, 42, 0.24);
+    // 2) 拍立得暖白纸框
+    draw_filled_round_rect(buf, stride_px, w, h, 6.0, 12.0, w as f32 - 6.0, h as f32 - 6.0, 10.0, 252, 249, 242, 0.97);
+    // 3) 内缘微金边线
+    draw_filled_round_rect(
+        buf,
+        stride_px,
+        w,
+        h,
+        hole_x as f32 - 2.0,
+        hole_y as f32 - 2.0,
+        (hole_x + hole_w) as f32 + 2.0,
+        (hole_y + hole_h) as f32 + 2.0,
+        3.0,
+        244,
+        114,
+        142,
+        0.52 * pulse,
+    );
+
+    // 4) 关键：中央活镜窗口严格挖空为完全透明（alpha == 0），零遮挡透出下方 DWM Thumbnail
+    let hx_end = (hole_x + hole_w).min(w);
+    let hy_end = (hole_y + hole_h).min(h);
+    for py in hole_y..hy_end {
+        for px in hole_x..hx_end {
+            let idx = (py * stride_px + px) * 4;
+            if idx + 3 < buf.len() {
+                buf[idx] = 0;
+                buf[idx + 1] = 0;
+                buf[idx + 2] = 0;
+                buf[idx + 3] = 0;
+            }
+        }
+    }
+
+    // 5) 顶部半透明和纸胶带
+    let tape_cx = w as f32 * 0.5;
+    draw_filled_round_rect(
+        buf,
+        stride_px,
+        w,
+        h,
+        tape_cx - 34.0,
+        3.0,
+        tape_cx + 34.0,
+        19.0,
+        3.0,
+        253,
+        230,
+        138,
+        0.78,
+    );
+
+    // 6) 底部左右抓框小爪子（微幅呼吸轻晃）
+    let bob = (t_sec * 4.2).sin() * 1.4;
+    let paw_y = (hole_y + hole_h + 18) as f32 + bob;
+    draw_cute_paw(buf, stride_px, w, h, w as f32 * 0.24, paw_y, 1.05, 0.98);
+    draw_cute_paw(buf, stride_px, w, h, w as f32 * 0.76, paw_y - bob * 0.6, 1.05, 0.98);
+}
+
+#[allow(dead_code)]
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch {
+        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        't' => [0b00100, 0b00100, 0b11110, 0b00100, 0b00100, 0b00101, 0b00010],
+        'r' => [0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000],
+        'l' => [0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '+' => [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000],
+        'S' => [0b01110, 0b10001, 0b10000, 0b01110, 0b00001, 0b10001, 0b01110],
+        '!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
+        _ => [0; 7],
+    }
+}
+
+/// 暖黄手绘感「Ctrl+S!」小举牌（内置 5×7 点阵字，零外部字体依赖）
+#[allow(dead_code)]
+pub(crate) fn render_close_rescue_sign_bgra(
+    buf: &mut [u8],
+    stride_px: usize,
+    w: usize,
+    h: usize,
+    t_sec: f32,
+    dur_sec: f32,
+) {
+    let dur = dur_sec.max(0.8);
+    let fade = if t_sec < 0.2 {
+        (t_sec / 0.2).clamp(0.0, 1.0)
+    } else if t_sec > dur - 0.45 {
+        ((dur - t_sec) / 0.45).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if fade <= 0.01 {
+        return;
+    }
+    let bob = (t_sec * 10.5).sin() * 2.8;
+    // 阴影
+    draw_filled_round_rect(buf, stride_px, w, h, 10.0, 10.0 + bob, w as f32 - 8.0, 68.0 + bob, 11.0, 15, 23, 42, 0.26 * fade);
+    // 暖黄警告牌主体
+    draw_filled_round_rect(buf, stride_px, w, h, 8.0, 6.0 + bob, w as f32 - 12.0, 64.0 + bob, 11.0, 254, 240, 138, 0.96 * fade);
+    // 琥珀边框条纹
+    draw_filled_round_rect(buf, stride_px, w, h, 14.0, 12.0 + bob, w as f32 - 18.0, 58.0 + bob, 8.0, 253, 224, 71, 0.92 * fade);
+    // 内置点阵 `Ctrl+S!`
+    let label = "Ctrl+S!";
+    let scale = 3i32;
+    let char_adv = 6 * scale;
+    let total_w = label.chars().count() as i32 * char_adv;
+    let start_x = ((w as i32 - total_w) / 2).max(16);
+    let start_y = (25.0 + bob).round() as i32;
+    for (ci, ch) in label.chars().enumerate() {
+        let rows = glyph_5x7(ch);
+        let gx0 = start_x + ci as i32 * char_adv;
+        for (ry, bits) in rows.iter().enumerate() {
+            for rx in 0..5 {
+                if (bits & (1 << (4 - rx))) != 0 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            blend_premul(
+                                buf,
+                                stride_px,
+                                w,
+                                h,
+                                gx0 + rx * scale + sx,
+                                start_y + ry as i32 * scale + sy,
+                                120,
+                                53,
+                                15,
+                                0.96 * fade,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 牌底撑牌小爪子
+    draw_cute_paw(buf, stride_px, w, h, w as f32 * 0.5, 76.0 + bob * 0.85, 1.0, 0.96 * fade);
 }
 
 #[cfg(test)]
@@ -2100,7 +2506,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_validate_kind_all_six_and_reject_unknown() {
+    fn test_validate_kind_all_eight_and_reject_unknown() {
         for k in [
             "ribbon_tether",
             "desktop_ball",
@@ -2108,10 +2514,43 @@ mod tests {
             "cursor_elastic_leash",
             "beat_glass_ripple",
             "portal_edge_ripple",
+            "polaroid_mirror_frame",
+            "close_rescue_sign",
         ] {
             assert_eq!(validate_kind(k).unwrap(), k);
         }
         assert!(validate_kind("unknown_fx").is_err());
+    }
+
+    #[test]
+    fn test_polaroid_mirror_frame_center_cutout_transparent() {
+        let (_, _, ow, oh, hx, hy, hw, hh) = compute_polaroid_frame_layout(800, 400, 240, 135);
+        assert!(ow <= MAX_POLAROID_W && oh <= MAX_POLAROID_H);
+        let w = ow as usize;
+        let h = oh as usize;
+        let mut buf = vec![0u8; w * h * 4];
+        render_polaroid_mirror_frame_bgra(&mut buf, w, w, h, hx, hy, hw, hh, 0.4);
+        // 中央挖空区域任意像素必须 alpha == 0
+        for py in (hy + 2)..(hy + hh - 2) {
+            for px in (hx + 2)..(hx + hw - 2) {
+                let alpha = buf[(py * w + px) * 4 + 3];
+                assert_eq!(alpha, 0, "hole pixel ({},{}) must stay transparent", px, py);
+            }
+        }
+        // 外框底部与顶部胶带区必须有可见像素
+        let bottom_alpha = buf[((hy + hh + 12) * w + w / 2) * 4 + 3];
+        assert!(bottom_alpha > 200, "polaroid bottom paper border should be opaque");
+    }
+
+    #[test]
+    fn test_close_rescue_sign_bbox_and_pixels() {
+        assert!(CLOSE_RESCUE_W <= 280 && CLOSE_RESCUE_H <= 160);
+        let w = CLOSE_RESCUE_W as usize;
+        let h = CLOSE_RESCUE_H as usize;
+        let mut buf = vec![0u8; w * h * 4];
+        render_close_rescue_sign_bgra(&mut buf, w, w, h, 0.6, 2.6);
+        let painted = buf.chunks_exact(4).filter(|px| px[3] > 180).count();
+        assert!(painted > 1500, "close rescue sign should paint solid card & glyphs");
     }
 
     #[test]

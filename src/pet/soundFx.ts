@@ -705,6 +705,112 @@ export class PetSoundEngine {
     noise.stop(now + 0.042);
   }
 
+  /** v0.15.0 凌晨三点便利贴手撕纤维「滋啦—啪」声（走统一空间管线） */
+  playPaperTear(intensity = 1, pan?: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const k = Math.max(0.35, Math.min(1.4, Number.isFinite(intensity) ? intensity : 1));
+
+    // 1. 纤维撕裂噪波扫频（带轻微颤抖起伏模拟纸纤维断口）
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.ensurePinkNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1150, now);
+    bp.frequency.exponentialRampToValueAtTime(3400, now + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(1900, now + 0.29);
+    bp.Q.setValueAtTime(1.5, now);
+
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0008, now);
+    ng.gain.linearRampToValueAtTime(0.09 * k, now + 0.024);
+    ng.gain.linearRampToValueAtTime(0.055 * k, now + 0.09);
+    ng.gain.linearRampToValueAtTime(0.11 * k, now + 0.16);
+    ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.31);
+
+    noise.connect(bp);
+    bp.connect(ng);
+    this.connectPanned(ctx, ng, pan);
+    noise.start(now);
+    noise.stop(now + 0.33);
+
+    // 2. 结尾干脆的「啪」折页松脱瞬态
+    const snapNoise = ctx.createBufferSource();
+    snapNoise.buffer = this.ensurePinkNoiseBuffer(ctx);
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.setValueAtTime(2200, now + 0.22);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0008, now + 0.22);
+    sg.gain.linearRampToValueAtTime(0.075 * k, now + 0.226);
+    sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.27);
+    snapNoise.connect(hp);
+    hp.connect(sg);
+    this.connectPanned(ctx, sg, pan);
+    snapNoise.start(now + 0.22);
+    snapNoise.stop(now + 0.28);
+  }
+
+  /** v0.15.0 爪间活镜抓帧清脆水晶快门/咔哒声 */
+  playMirrorSnap(pan?: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. 清亮水晶高泛音咔哒
+    const osc = ctx.createOscillator();
+    const og = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(2460, now);
+    osc.frequency.exponentialRampToValueAtTime(1480, now + 0.065);
+    og.gain.setValueAtTime(0.0008, now);
+    og.gain.linearRampToValueAtTime(0.055, now + 0.005);
+    og.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
+    osc.connect(og);
+    this.connectPanned(ctx, og, pan);
+    osc.start(now);
+    osc.stop(now + 0.1);
+
+    // 2. 镜框机械落锁轻顿
+    const body = ctx.createOscillator();
+    const bg = ctx.createGain();
+    body.type = "triangle";
+    body.frequency.setValueAtTime(195, now);
+    body.frequency.exponentialRampToValueAtTime(72, now + 0.055);
+    bg.gain.setValueAtTime(0.0008, now);
+    bg.gain.linearRampToValueAtTime(0.085, now + 0.006);
+    bg.gain.exponentialRampToValueAtTime(0.0008, now + 0.068);
+    body.connect(bg);
+    this.connectPanned(ctx, bg, pan);
+    body.start(now);
+    body.stop(now + 0.075);
+  }
+
+  /** v0.15.0 未保存关窗小救星轻快双连叮铃提醒声 */
+  playCloseRescueChime(pan?: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes: Array<{ freq: number; offset: number; peak: number }> = [
+      { freq: 1046.5, offset: 0, peak: 0.058 },
+      { freq: 1318.5, offset: 0.095, peak: 0.068 },
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(n.freq, now + n.offset);
+      gain.gain.setValueAtTime(0.0008, now + n.offset);
+      gain.gain.linearRampToValueAtTime(n.peak, now + n.offset + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + n.offset + 0.28);
+      osc.connect(gain);
+      this.connectPanned(ctx, gain, pan);
+      osc.start(now + n.offset);
+      osc.stop(now + n.offset + 0.3);
+    }
+  }
+
   /**
    * 零显存流式拟声语调单音节（动物森友会/Undertale 风格）
    * - 内置 60ms 最小节流冷却 + 单声道并发上限 <= 1（启动新音节前主动收尾上一节点防爆音）

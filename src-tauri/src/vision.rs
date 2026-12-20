@@ -15,9 +15,17 @@ use crate::emotion::MoodMode;
 use crate::{brain, diag, llm, window_watch, AppState, ReplyPayload};
 
 const DEJA_VU_KV_KEY: &str = "deja_vu_last_mem_ts";
+pub const AMBIENT_PALETTE_KV_KEY: &str = "last_ambient_palette_v1";
 const DEJA_VU_MIN_DAYS: u32 = 3;
 const DEJA_VU_COOLDOWN_SEC: i64 = 7 * 86_400;
 const DEJA_VU_PRUNE_SEC: i64 = 60 * 86_400;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct AmbientPaletteInfo {
+    pub palette: [String; 3],
+    pub source: String, // "vision_rgb" | "dwm_accent" | "night_fallback"
+    pub updated_at: i64,
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DejaVuEcho {
@@ -45,6 +53,7 @@ struct ScreenGlanceCapture {
     pub height: u32,
     pub png_base64: Option<String>,
     pub visual_telemetry: String,
+    pub palette: Option<[String; 3]>,
 }
 
 /// 极简零依赖标准 Base64 编码器
@@ -223,6 +232,105 @@ fn summarize_rgb_telemetry(width: u32, height: u32, rgb: &[u8]) -> String {
     };
 
     format!("{}、{}、{}", brightness, tone, layout)
+}
+
+fn rgb_to_hex(r: u8, g: u8, b: u8) -> String {
+    format!("#{:02x}{:02x}{:02x}", r, g, b)
+}
+
+fn shift_hex_luma(hex: &str, delta: i16) -> String {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() != 6 {
+        return "#f59e0b".to_string();
+    }
+    let parse = |s: &str| u8::from_str_radix(s, 16).unwrap_or(128) as i16;
+    let r = (parse(&clean[0..2]) + delta).clamp(0, 255) as u8;
+    let g = (parse(&clean[2..4]) + delta).clamp(0, 255) as u8;
+    let b = (parse(&clean[4..6]) + delta).clamp(0, 255) as u8;
+    rgb_to_hex(r, g, b)
+}
+
+/// 纯函数：将微缩 RGB24 画面划分为上/中/下三带提取 3 个代表性 `#RRGGBB` 色温余温（零截图落盘）
+pub fn extract_ambient_palette_hex(width: u32, height: u32, rgb: &[u8]) -> [String; 3] {
+    let fallback = [
+        "#1e293b".to_string(),
+        "#f59e0b".to_string(),
+        "#e2e8f0".to_string(),
+    ];
+    if width == 0 || height < 3 || rgb.len() < (width as usize) * 3 * 3 {
+        return fallback;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let stride_x = (w / 24).max(1);
+    let band_h = (h / 3).max(1);
+
+    let mut out = fallback;
+    for band in 0..3usize {
+        let y0 = band * band_h;
+        let y1 = if band == 2 { h } else { (band + 1) * band_h };
+        let stride_y = ((y1 - y0) / 12).max(1);
+        let mut sr = 0u64;
+        let mut sg = 0u64;
+        let mut sb = 0u64;
+        let mut cnt = 0u64;
+        let mut y = y0;
+        while y < y1 {
+            let row = y * w * 3;
+            let mut x = 0usize;
+            while x < w {
+                let idx = row + x * 3;
+                if idx + 2 < rgb.len() {
+                    sr += rgb[idx] as u64;
+                    sg += rgb[idx + 1] as u64;
+                    sb += rgb[idx + 2] as u64;
+                    cnt += 1;
+                }
+                x += stride_x;
+            }
+            y += stride_y;
+        }
+        if cnt > 0 {
+            out[band] = rgb_to_hex((sr / cnt) as u8, (sg / cnt) as u8, (sb / cnt) as u8);
+        }
+    }
+    out
+}
+
+/// 读取最近一次环境色温 3 色板（降级链：`vision_rgb` KV -> DWM 强调色 -> `night_fallback`）
+pub fn load_ambient_palette(db: &crate::memory::MemoryStore) -> AmbientPaletteInfo {
+    if let Some(raw) = db.get_kv(AMBIENT_PALETTE_KV_KEY) {
+        if let Ok(info) = serde_json::from_str::<AmbientPaletteInfo>(&raw) {
+            if info.palette.iter().all(|c| c.starts_with('#') && c.len() == 7) {
+                return info;
+            }
+        }
+    }
+    if let Some(accent) = window_watch::get_dwm_accent_hex() {
+        let norm = if accent.starts_with('#') && accent.len() == 7 {
+            accent.to_lowercase()
+        } else {
+            "#60a5fa".to_string()
+        };
+        return AmbientPaletteInfo {
+            palette: [
+                shift_hex_luma(&norm, -42),
+                norm,
+                "#fde68a".to_string(),
+            ],
+            source: "dwm_accent".to_string(),
+            updated_at: Utc::now().timestamp(),
+        };
+    }
+    AmbientPaletteInfo {
+        palette: [
+            "#1e293b".to_string(),
+            "#f59e0b".to_string(),
+            "#e2e8f0".to_string(),
+        ],
+        source: "night_fallback".to_string(),
+        updated_at: Utc::now().timestamp(),
+    }
 }
 
 fn sanitize_title(raw: &str) -> String {
@@ -619,6 +727,7 @@ fn capture_target_window_416(pet_rect: Option<(i32, i32, i32, i32)>) -> ScreenGl
                 height: 0,
                 png_base64: None,
                 visual_telemetry: "桌面窗口".to_string(),
+                palette: None,
             };
         }
 
@@ -632,6 +741,7 @@ fn capture_target_window_416(pet_rect: Option<(i32, i32, i32, i32)>) -> ScreenGl
                 height: 0,
                 png_base64: None,
                 visual_telemetry: "桌面窗口".to_string(),
+                palette: None,
             };
         }
 
@@ -675,6 +785,7 @@ fn capture_target_window_416(pet_rect: Option<(i32, i32, i32, i32)>) -> ScreenGl
                 height: 0,
                 png_base64: None,
                 visual_telemetry: "桌面窗口".to_string(),
+                palette: None,
             };
         }
 
@@ -719,12 +830,14 @@ fn capture_target_window_416(pet_rect: Option<(i32, i32, i32, i32)>) -> ScreenGl
                 height: 0,
                 png_base64: None,
                 visual_telemetry: "桌面窗口".to_string(),
+                palette: None,
             };
         }
 
         let uw = dst_w as u32;
         let uh = dst_h as u32;
         let telemetry = summarize_rgb_telemetry(uw, uh, &rgb);
+        let palette = extract_ambient_palette_hex(uw, uh, &rgb);
         let png_bytes = encode_rgb24_to_png(uw, uh, &rgb);
         let b64 = encode_base64(&png_bytes);
 
@@ -735,6 +848,7 @@ fn capture_target_window_416(pet_rect: Option<(i32, i32, i32, i32)>) -> ScreenGl
             height: uh,
             png_base64: Some(b64),
             visual_telemetry: telemetry,
+            palette: Some(palette),
         }
     }
 }
@@ -748,6 +862,7 @@ fn capture_target_window_416(_pet_rect: Option<(i32, i32, i32, i32)>) -> ScreenG
         height: 180,
         png_base64: None,
         visual_telemetry: "深黑暗色背景、偏冷蓝科技色、满屏密密麻麻全是字与分栏框".to_string(),
+        palette: None,
     }
 }
 
@@ -1001,6 +1116,16 @@ pub async fn borrow_eye_glance(
         let _ = db.append_message_with_os("assistant", &reply, final_h.mood.tag(), &inner_os);
         let ms = db.check_and_unlock_milestone();
         let _ = db.save_hormones(&final_h);
+        if let Some(ref pal) = cap.palette {
+            let info = AmbientPaletteInfo {
+                palette: pal.clone(),
+                source: "vision_rgb".to_string(),
+                updated_at: Utc::now().timestamp(),
+            };
+            if let Ok(json) = serde_json::to_string(&info) {
+                db.set_kv(AMBIENT_PALETTE_KV_KEY, &json);
+            }
+        }
         (
             db.count_total_messages(),
             db.load_unlocked_milestones(),
@@ -1078,4 +1203,39 @@ pub async fn borrow_eye_glance(
         aborted: false,
         streamed: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_ambient_palette_hex_bands() {
+        let w = 12u32;
+        let h = 9u32;
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        for y in 0..h {
+            for _x in 0..w {
+                if y < 3 {
+                    rgb.extend_from_slice(&[20, 40, 80]);
+                } else if y < 6 {
+                    rgb.extend_from_slice(&[220, 140, 30]);
+                } else {
+                    rgb.extend_from_slice(&[230, 235, 245]);
+                }
+            }
+        }
+        let pal = extract_ambient_palette_hex(w, h, &rgb);
+        assert_eq!(pal[0], "#142850");
+        assert_eq!(pal[1], "#dc8c1e");
+        assert_eq!(pal[2], "#e6ebf5");
+        assert!(pal.iter().all(|c| c.starts_with('#') && c.len() == 7));
+    }
+
+    #[test]
+    fn test_extract_ambient_palette_hex_empty_fallback() {
+        let pal = extract_ambient_palette_hex(0, 0, &[]);
+        assert_eq!(pal.len(), 3);
+        assert!(pal.iter().all(|c| c.starts_with('#') && c.len() == 7));
+    }
 }

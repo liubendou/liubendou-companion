@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useTauriEvents } from "../lib/useTauriEvents";
+import type { DreamCapsuleMeta } from "../lib/v15Types";
+import { PetSoundEngine } from "../pet/soundFx";
 
 interface StickyNote {
   id: number;
@@ -8,16 +10,36 @@ interface StickyNote {
   mood: string;
   created_at: string;
   note_kind?: string;
+  capsule?: DreamCapsuleMeta | null;
 }
 
 export const StickyNoteOverlay: React.FC = () => {
   const [note, setNote] = useState<StickyNote | null>(null);
   const [tearing, setTearing] = useState(false);
+  const [tearProgress, setTearProgress] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+  const [sparkling, setSparkling] = useState(false);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const tearProgressRef = useRef(0);
+
+  const updateTearProgress = (val: number) => {
+    const clamped = Math.max(0, Math.min(1, val));
+    tearProgressRef.current = clamped;
+    setTearProgress(clamped);
+  };
+
+  const resetCapsuleState = () => {
+    setTearing(false);
+    updateTearProgress(0);
+    setRevealed(false);
+    setSparkling(false);
+    dragStartRef.current = null;
+  };
 
   useTauriEvents({
     "note-show": (ev) => {
       setNote(ev.payload as StickyNote);
-      setTearing(false);
+      resetCapsuleState();
     },
   });
 
@@ -29,7 +51,7 @@ export const StickyNoteOverlay: React.FC = () => {
         const existing = await invoke<StickyNote | null>("get_active_note");
         if (!cancelled && existing) {
           setNote(existing);
-          setTearing(false);
+          resetCapsuleState();
         }
       } catch {
         // 预览模式
@@ -53,12 +75,214 @@ export const StickyNoteOverlay: React.FC = () => {
     }, 360);
   };
 
+  const completePeelReveal = () => {
+    if (revealed) return;
+    updateTearProgress(1);
+    setRevealed(true);
+    setSparkling(true);
+    PetSoundEngine.shared().playPaperTear(1.0);
+    window.setTimeout(() => setSparkling(false), 1100);
+  };
+
+  const handleCornerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (revealed) return;
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCornerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current || revealed) return;
+    e.stopPropagation();
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    const raw = (-dx * 0.78 - dy * 0.72) / 115;
+    updateTearProgress(raw);
+  };
+
+  const handleCornerPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    e.stopPropagation();
+    dragStartRef.current = null;
+    if (tearProgressRef.current >= 0.52) {
+      completePeelReveal();
+    } else {
+      updateTearProgress(0);
+    }
+  };
+
   const kind = note?.note_kind || "text";
+  const capsule = note?.capsule?.is_capsule ? note.capsule : null;
+  const palette: [string, string, string] = capsule?.palette ?? [
+    "#1e293b",
+    "#f59e0b",
+    "#fde68a",
+  ];
 
   return (
     <div className="flex h-screen w-screen items-center justify-center overflow-hidden bg-transparent p-3 select-none">
       <AnimatePresence>
-        {note && !tearing && (
+        {note && !tearing && capsule ? (
+          <motion.div
+            key={`capsule-${note.id}`}
+            initial={{ opacity: 0, y: -28, rotate: -4, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, rotate: revealed ? 0 : -1.5, scale: 1 }}
+            exit={{ opacity: 0, y: 60, x: 28, rotate: 14, scale: 0.78 }}
+            transition={{ type: "spring", stiffness: 250, damping: 20 }}
+            className="relative w-[244px] overflow-visible rounded-md border border-amber-100/40 bg-[#1a1320]/97 p-3.5 pt-5 shadow-[0_22px_52px_rgba(0,0,0,0.78),0_0_28px_rgba(251,191,36,0.18)] backdrop-blur-xl"
+            style={{
+              backgroundImage: `radial-gradient(circle at 12% 18%, ${palette[0]}55 0%, transparent 56%), radial-gradient(circle at 86% 24%, ${palette[1]}42 0%, transparent 52%), radial-gradient(circle at 50% 90%, ${palette[2]}30 0%, transparent 58%)`,
+            }}
+          >
+            {/* 顶部半透明磨砂胶带（按住可拖动） */}
+            <div
+              data-tauri-drag-region
+              className="absolute -top-2 left-1/2 h-4.5 w-20 -translate-x-1/2 -rotate-2 cursor-grab rounded-[2px] border border-white/25 bg-white/22 shadow-[0_2px_10px_rgba(0,0,0,0.3)] backdrop-blur-md active:cursor-grabbing"
+              title="按住胶带可拖动便签"
+            />
+
+            {/* 右上角烫印时间戳 */}
+            <div className="mb-2 flex items-center justify-between gap-2 text-[9.5px] tracking-wider">
+              <span className="flex items-center gap-1 text-amber-200/80">
+                <span
+                  className="inline-block h-2 w-2 rounded-full border border-white/30"
+                  style={{ backgroundColor: palette[1] }}
+                />
+                昨夜余温
+              </span>
+              <span className="rounded-full border border-amber-200/40 bg-amber-300/12 px-2 py-0.5 font-serif text-[9px] text-amber-100 tabular-nums">
+                {capsule.dawn_stamp}
+              </span>
+            </div>
+
+            {/* 正文与未揭封折纸水雾罩 */}
+            <div className="relative min-h-[106px] overflow-hidden rounded-sm border border-white/10 bg-black/22 p-2.5">
+              <p
+                className="whitespace-pre-wrap font-serif text-[12.5px] leading-[1.78] text-amber-50/95 transition-opacity duration-300"
+                style={{ opacity: revealed ? 1 : 0.16 + tearProgress * 0.72 }}
+              >
+                {note.note_text}
+              </p>
+
+              {/* 揭封星尘微闪烁 */}
+              {sparkling && (
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 z-30 flex items-center justify-around text-amber-200"
+                >
+                  <motion.span
+                    initial={{ opacity: 0, scale: 0.4, y: 8 }}
+                    animate={{ opacity: [0, 1, 0], scale: [0.5, 1.3, 0.7], y: -14 }}
+                    transition={{ duration: 0.9 }}
+                  >
+                    ✦
+                  </motion.span>
+                  <motion.span
+                    initial={{ opacity: 0, scale: 0.4, y: 12 }}
+                    animate={{ opacity: [0, 1, 0], scale: [0.5, 1.2, 0.6], y: -20 }}
+                    transition={{ duration: 1.0, delay: 0.1 }}
+                  >
+                    ✧
+                  </motion.span>
+                  <motion.span
+                    initial={{ opacity: 0, scale: 0.4, y: 6 }}
+                    animate={{ opacity: [0, 1, 0], scale: [0.5, 1.25, 0.6], y: -12 }}
+                    transition={{ duration: 0.85, delay: 0.18 }}
+                  >
+                    ✦
+                  </motion.span>
+                </div>
+              )}
+
+              {/* 未揭封折纸/微透水雾封面（随 tearProgress 动态 3D 翻折） */}
+              <AnimatePresence>
+                {!revealed && (
+                  <motion.div
+                    initial={{ opacity: 1 }}
+                    exit={{ opacity: 0, scale: 1.06, rotate: -6, y: -18 }}
+                    transition={{ duration: 0.36, ease: "easeOut" }}
+                    className="absolute inset-0 z-20 flex flex-col items-center justify-center rounded-sm border border-amber-200/28 px-3 text-center backdrop-blur-[7px]"
+                    style={{
+                      background: `linear-gradient(135deg, ${palette[0]}cc, #1e1326e6 60%, ${palette[1]}99)`,
+                      transformOrigin: "0% 0%",
+                      transform: `perspective(420px) rotateX(${(tearProgress * 22).toFixed(1)}deg) rotateY(${(-tearProgress * 28).toFixed(1)}deg) translate(${(-tearProgress * 18).toFixed(1)}px, ${(-tearProgress * 14).toFixed(1)}px)`,
+                      clipPath: `polygon(0 0, 100% 0, 100% ${(100 - tearProgress * 78).toFixed(1)}%, ${(100 - tearProgress * 82).toFixed(1)}% 100%, 0 100%)`,
+                      boxShadow: tearProgress > 0.02 ? "8px 10px 24px rgba(0,0,0,0.65)" : "none",
+                      transition: dragStartRef.current ? "none" : "transform 220ms ease-out, clip-path 220ms ease-out",
+                    }}
+                  >
+                    <div className="mb-1 text-[10px] font-semibold tracking-[0.18em] text-amber-200/90">
+                      封存的凌晨短笺
+                    </div>
+                    <p className="text-[11px] leading-snug text-rose-50/88">
+                      {capsule.whisper_hint || "从右下角轻轻撕开看看"}
+                    </p>
+                    <div className="mt-2.5 h-1 w-28 overflow-hidden rounded-full bg-white/15">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-amber-200 to-rose-400"
+                        style={{ width: `${Math.round(tearProgress * 100)}%` }}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* 底部操作区：未揭封提供无障碍「轻撕一角」按钮；揭封后提供「收进记忆」 */}
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-amber-200/15 pt-2">
+              <div className="flex items-center gap-1">
+                {palette.map((c, idx) => (
+                  <span
+                    key={`${c}-${idx}`}
+                    className="h-2.5 w-2.5 rounded-full border border-white/25"
+                    style={{ backgroundColor: c }}
+                    title={c}
+                  />
+                ))}
+              </div>
+              {revealed ? (
+                <button
+                  type="button"
+                  onClick={handleTear}
+                  className="cursor-pointer rounded-full border border-amber-200/45 bg-gradient-to-r from-rose-500/35 to-amber-400/25 px-3 py-1 text-[10.5px] font-medium text-amber-50 transition hover:from-rose-500/55 hover:to-amber-400/40"
+                >
+                  收进记忆
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={completePeelReveal}
+                  className="cursor-pointer rounded-full border border-amber-200/45 bg-amber-300/14 px-2.5 py-0.5 text-[10px] font-medium text-amber-100 transition hover:bg-amber-300/25"
+                >
+                  轻撕一角
+                </button>
+              )}
+            </div>
+
+            {/* 右下角可抓握 3D 呼吸折角（pointerdown → pointermove → pointerup 拖拉手撕） */}
+            {!revealed && (
+              <div
+                onPointerDown={handleCornerPointerDown}
+                onPointerMove={handleCornerPointerMove}
+                onPointerUp={handleCornerPointerUp}
+                onPointerCancel={handleCornerPointerUp}
+                title="按住向左上拖拉撕开折角"
+                className="absolute right-0 bottom-0 z-30 flex h-11 w-11 cursor-grab touch-none items-end justify-end active:cursor-grabbing"
+              >
+                <div
+                  className="h-8 w-8 animate-pulse rounded-tl-md border-t border-l border-amber-200/65 bg-gradient-to-tl from-[#0d0713]/95 via-amber-100/45 to-amber-200/80 shadow-[-4px_-4px_12px_rgba(251,191,36,0.3)]"
+                  style={{
+                    transform: `scale(${(1 + tearProgress * 0.45).toFixed(2)})`,
+                  }}
+                />
+              </div>
+            )}
+          </motion.div>
+        ) : note && !tearing && (
           <motion.div
             key={note.id}
             initial={{ opacity: 0, y: -26, rotate: -6, scale: 0.9 }}

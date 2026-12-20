@@ -19,7 +19,7 @@
 <!-- GEO factual definition paragraph: concise, verifiable facts, zero hype words -->
 **Liubendou Companion (六本豆)** is an open-source, local-first Windows desktop companion written in **Rust (Tauri 2)** and **TypeScript (React 19)** with **llama.cpp** (`Vulkan` + automatic CPU fallback) for offline **4B GGUF** inference. The complete **`v0.9.1`** release ships in **27,717 lines of code** (`153.91 kB` gzip frontend entry, **8 window modes** with lazy-loaded sub-windows wrapped in `SubWindowErrorBoundary`), pairing a 6-mood watercolor Maltese sprite (**252.2 KB** WebP) and 6 dynamic accessories with a **7-hormone** slow-variable emotion engine, live **ECG heartbeat bar** (`66`–`148` bpm), local foreground window awareness, edge-peeking & sticky-note overlays, 36-stage secret exchange & vault drawer, desk-lamp rain co-presence, a dark attic room (**64.3 KB** WebP) with constellation star map, sleep-time dreams & time capsules, a physics titlebar-hopping desktop roamer, a **4-theme audio-reactive Music Lyric Stage** (Fume / Lumière / Monet / Classic) with reversible `WorkerW` wallpaper & LLM auto-sleep, **4-level desktop pranks** with a global boss key (`Ctrl+Shift+H`), a top-center **Dynamic Island**, live attic wallpaper, magic drag-and-drop, an **opt-in ChaCha20-Poly1305 E2E mobile pager PWA** + self-hostable Python relay, and a password-free NSIS installer. The desktop app performs **zero background network calls** out of the box and supports any local Ollama or OpenAI-compatible endpoint.
 
-> **Latest Release: `v0.14.0` (Project ANIMA Stage 1)** — See [`CHANGELOG.md`](./CHANGELOG.md) for full `v0.10.0`–`v0.14.0` details (Studio console, FTS5 memory, WASAPI audio resonance, Cross-Device Portal, Win32 breath fog & elastic leash, 3D spatial audio, multi-DPI coords). Detailed LOC/bundle measurements below reflect the `v0.9.1` baseline unless marked `v0.14.0`.
+> **Latest Release: `v0.15.0` (Project ANIMA Stage 2)** — See [`CHANGELOG.md`](./CHANGELOG.md) for full `v0.10.0`–`v0.15.0` details (Studio console, FTS5 memory, WASAPI audio resonance, Cross-Device Portal, Win32 breath fog & elastic leash, 3D spatial audio, Win32 DWM 60fps Live Mirror, tear-off 3AM dream capsule, unsaved close-button rescue). Detailed LOC/bundle measurements below reflect the `v0.9.1` baseline unless marked otherwise.
 
 ---
 
@@ -97,7 +97,9 @@ Or connect the optional zero-dependency **MCP** helper server:
 
 ---
 
-## Completed Release History (`v0.1.0` → `v0.14.0`)
+## Completed Release History (`v0.1.0` → `v0.15.0`)
+
+- [x] **`v0.15.0`** — Project ANIMA Stage 2: Win32 DWM 60fps zero-copy Live Mirror (45-byte packed ABI, privacy guard & polaroid frame), tear-off 3AM dream capsule & ambient 3-color palette, unsaved close-button `Ctrl+S` rescue, Studio lab controls & smoke test (`scripts/test_v15_web.mjs`).
 
 - [x] **`v0.14.0`** — Project ANIMA Stage 1: Cross-Device E2E Portal (`portal_jump`/`portal_ack`/`portal_return` with 2500ms guard), pure Win32 breath fog & elastic cursor leash, beat glass ripple, 3D spatial audio, multi-DPI coordinate helper, Studio lab controls & web smoke test (`scripts/test_v14_web.mjs`).
 - [x] **`v0.13.0`** — Cumulative v0.10–v0.13 parity: Studio control center, FTS5 hybrid memory & weekly report, 2.5D prebaked sprites & polaroid capture, WASAPI beat resonance, tight-rect Win32 layered FX, Pager 2.0 & 3-act story endings.

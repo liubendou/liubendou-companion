@@ -78,6 +78,7 @@ import type {
   SpatialAudioPayload,
   V14FxConfig,
 } from "./lib/v14Types";
+import type { CloseRescueEvent, DwmMirrorEvent } from "./lib/v15Types";
 import type {
   ConstellationGraph,
   DesktopSettings,
@@ -1020,6 +1021,30 @@ export const App: React.FC = () => {
             pushBubble(`从手机带回来一句话：「${p.note_preview}」`);
           }
         }
+      },
+      "dwm-mirror-event": (ev) => {
+        const p = ev.payload as DwmMirrorEvent | undefined;
+        if (!p) return;
+        if (p.phase === "start") {
+          soundRef.current?.playMirrorSnap();
+          const label = p.source_title ? `〈${p.source_title}〉` : "身后窗口";
+          const line = `抓了一角${label}抱在怀里看～`;
+          pushBubble(line);
+          toast(line, { duration: 4200 });
+        } else if (p.phase === "blocked") {
+          toast("隐私窗口已自动回避", {
+            description: p.blocked_reason || "密码管理器/支付/无痕窗口不会进入爪间活镜",
+            duration: 4500,
+          });
+        }
+      },
+      "close-rescue-event": (ev) => {
+        const p = ev.payload as CloseRescueEvent | undefined;
+        soundRef.current?.playCloseRescueChime();
+        toast("差一点点没保存！先按 Ctrl+S 哦", {
+          description: p?.window_title ? `检测到：${p.window_title}` : undefined,
+          duration: 4800,
+        });
       },
     },
     isTauri

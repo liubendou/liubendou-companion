@@ -43,6 +43,12 @@ import type {
   PortalTransitionPayload,
   V14FxConfig,
 } from "../lib/v14Types";
+import type {
+  AmbientPaletteInfo,
+  DwmMirrorEvent,
+  DwmMirrorStatus,
+  V15Config,
+} from "../lib/v15Types";
 import { useTauriEvents } from "../lib/useTauriEvents";
 import { setSpatialAudioEnabled } from "../pet/spatialAudio";
 import { isVoiceSynthEnabled, setVoiceSynthEnabled } from "../pet/voiceSynth";
@@ -135,6 +141,24 @@ const StudioApp: React.FC = () => {
     last_latency_ms: 0,
     paired: false,
   });
+  const [v15Cfg, setV15Cfg] = useState<V15Config>({
+    dwm_mirror_enabled: true,
+    dream_capsule_enabled: true,
+    close_rescue_enabled: true,
+  });
+  const [mirrorStatus, setMirrorStatus] = useState<DwmMirrorStatus>({
+    active: false,
+    source_title: "",
+    width: 0,
+    height: 0,
+    remaining_ms: 0,
+    blocked_reason: "",
+  });
+  const [ambientPalette, setAmbientPalette] = useState<AmbientPaletteInfo>({
+    palette: ["#1e293b", "#f59e0b", "#fde68a"],
+    source: "night_fallback",
+    updated_at: 0,
+  });
   const [weeklyOpen, setWeeklyOpen] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState<WeeklyReportData | null>(null);
   const [weeklyLoading, setWeeklyLoading] = useState(false);
@@ -191,7 +215,7 @@ const StudioApp: React.FC = () => {
   const refreshCompanion = useCallback(async () => {
     if (!isTauri) return;
     try {
-      const [st, rm, au, ds, ss, am, rs, pd, fxCfg, ptSt] = await Promise.all([
+      const [st, rm, au, ds, ss, am, rs, pd, fxCfg, ptSt, v15Data, mirSt, ambPal] = await Promise.all([
         call<{
           user_nickname: string;
           fourth_wall_enabled: boolean;
@@ -217,6 +241,24 @@ const StudioApp: React.FC = () => {
           last_latency_ms: 0,
           paired: false,
         })),
+        call<V15Config>("get_v15_config").catch(() => ({
+          dwm_mirror_enabled: true,
+          dream_capsule_enabled: true,
+          close_rescue_enabled: true,
+        })),
+        call<DwmMirrorStatus>("get_dwm_mirror_status").catch(() => ({
+          active: false,
+          source_title: "",
+          width: 0,
+          height: 0,
+          remaining_ms: 0,
+          blocked_reason: "",
+        })),
+        call<AmbientPaletteInfo>("get_ambient_palette").catch(() => ({
+          palette: ["#1e293b", "#f59e0b", "#fde68a"] as [string, string, string],
+          source: "night_fallback",
+          updated_at: 0,
+        })),
       ]);
       setNickname(st.user_nickname || "");
       setFourthWall(st.fourth_wall_enabled !== false);
@@ -236,6 +278,9 @@ const StudioApp: React.FC = () => {
         setSpatialAudioEnabled(Boolean(fxCfg.spatial_audio_enabled));
       }
       if (ptSt) setPortalStatus(ptSt);
+      if (v15Data) setV15Cfg(v15Data);
+      if (mirSt) setMirrorStatus(mirSt);
+      if (ambPal) setAmbientPalette(ambPal);
     } catch {
       // ignore
     }
@@ -338,6 +383,21 @@ const StudioApp: React.FC = () => {
             .then((s) => s && setPortalStatus(s))
             .catch(() => {});
         }
+      },
+      "dwm-mirror-event": (ev) => {
+        const p = ev.payload as DwmMirrorEvent | undefined;
+        if (!p) return;
+        setMirrorStatus((prev) => ({
+          ...prev,
+          active: p.phase === "start",
+          source_title: p.source_title || prev.source_title,
+          width: p.width || prev.width,
+          height: p.height || prev.height,
+          blocked_reason: p.phase === "blocked" ? p.blocked_reason : "",
+        }));
+        void call<DwmMirrorStatus>("get_dwm_mirror_status")
+          .then((s) => s && setMirrorStatus(s))
+          .catch(() => {});
       },
     },
     isTauri
@@ -931,6 +991,165 @@ const StudioApp: React.FC = () => {
                       {b.label}
                     </button>
                   ))}
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-amber-300/25 bg-gradient-to-br from-amber-400/[0.05] via-white/[0.025] to-indigo-500/[0.05] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[13px] font-semibold text-amber-100">
+                      v0.15《活镜与撕页》实验室
+                    </h2>
+                    <p className="text-[10.5px] text-zinc-400">
+                      爪间活镜 DWM 零拷贝缩略图 · 凌晨三点手撕时光便签 · 关窗未保存小救星
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10.5px]">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 ${
+                        mirrorStatus.active
+                          ? "border-amber-300/55 bg-amber-500/18 text-amber-100"
+                          : mirrorStatus.blocked_reason
+                            ? "border-rose-400/45 bg-rose-500/14 text-rose-100"
+                            : "border-white/10 bg-white/[0.04] text-zinc-400"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          mirrorStatus.active
+                            ? "animate-pulse bg-amber-300"
+                            : mirrorStatus.blocked_reason
+                              ? "bg-rose-400"
+                              : "bg-zinc-500"
+                        }`}
+                      />
+                      {mirrorStatus.active
+                        ? `活镜投影中${mirrorStatus.source_title ? ` · ${mirrorStatus.source_title.slice(0, 10)}` : ""}`
+                        : mirrorStatus.blocked_reason
+                          ? "已回避隐私窗"
+                          : "活镜待机"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 text-[11.5px]">
+                  {(
+                    [
+                      { key: "dwm_mirror_enabled", label: "爪间活镜投影" },
+                      { key: "dream_capsule_enabled", label: "凌晨时光便签" },
+                      { key: "close_rescue_enabled", label: "关窗小救星" },
+                    ] as const
+                  ).map((item) => {
+                    const on = Boolean(v15Cfg[item.key]);
+                    return (
+                      <button
+                        key={item.key}
+                        onClick={async () => {
+                          const prev = v15Cfg;
+                          const next: V15Config = { ...prev, [item.key]: !on };
+                          setV15Cfg(next);
+                          try {
+                            const saved = await call<V15Config>("set_v15_config", {
+                              dwmMirrorEnabled: next.dwm_mirror_enabled,
+                              dreamCapsuleEnabled: next.dream_capsule_enabled,
+                              closeRescueEnabled: next.close_rescue_enabled,
+                            });
+                            if (saved) setV15Cfg(saved);
+                            flash(`${item.label}已${next[item.key] ? "开启" : "关闭"}`);
+                          } catch (e) {
+                            setV15Cfg(prev);
+                            flash(String(e), "err");
+                          }
+                        }}
+                        className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 transition ${
+                          on
+                            ? "border-amber-300/45 bg-amber-400/14 text-amber-50"
+                            : "border-white/[0.08] bg-black/25 text-zinc-400 hover:text-zinc-100"
+                        }`}
+                      >
+                        <span className="truncate">{item.label}</span>
+                        <span
+                          className={`ml-2 h-2 w-2 shrink-0 rounded-full ${
+                            on ? "bg-amber-300 shadow-[0_0_8px_#fcd34d]" : "bg-zinc-600"
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 昨夜 3 色余温色卡 */}
+                <div className="mt-3 flex items-center justify-between rounded-xl border border-white/[0.07] bg-black/25 px-3 py-2 text-[10.5px]">
+                  <div className="flex items-center gap-2 text-zinc-300">
+                    <span>昨夜 3 色余温</span>
+                    <div className="flex items-center gap-1.5">
+                      {ambientPalette.palette.map((hex, i) => (
+                        <span
+                          key={`${hex}-${i}`}
+                          title={hex}
+                          className="h-3.5 w-3.5 rounded-full border border-white/25 shadow-inner"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-amber-100/85">
+                    {ambientPalette.source === "vision_rgb"
+                      ? "视觉色温"
+                      : ambientPalette.source === "dwm_accent"
+                        ? "系统强调色"
+                        : "深夜星夜"}
+                  </span>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2 text-[11.5px]">
+                  <button
+                    onClick={() =>
+                      void call<DwmMirrorStatus>("trigger_dwm_mirror", {
+                        durationMs: 12000,
+                        cropCorner: "auto",
+                      })
+                        .then((s) => s && setMirrorStatus(s))
+                        .catch((e) => flash(String(e), "err"))
+                    }
+                    className="cursor-pointer rounded-xl border border-amber-300/45 bg-amber-400/18 px-3 py-1.5 font-medium text-amber-50 transition hover:bg-amber-400/30"
+                  >
+                    爪间活镜 · 抓身后窗口
+                  </button>
+                  <button
+                    onClick={() =>
+                      void call<DwmMirrorStatus>("stop_dwm_mirror")
+                        .then((s) => s && setMirrorStatus(s))
+                        .catch((e) => flash(String(e), "err"))
+                    }
+                    className={`cursor-pointer rounded-xl border px-3 py-1.5 font-medium transition ${
+                      mirrorStatus.active
+                        ? "border-rose-400/60 bg-rose-500/25 text-rose-50 hover:bg-rose-500/38"
+                        : "border-white/10 bg-white/[0.04] text-zinc-400 hover:text-zinc-100"
+                    }`}
+                  >
+                    收回活镜
+                  </button>
+                  <button
+                    onClick={() =>
+                      void call("trigger_dream_capsule", { forceDemo: true }).catch((e) =>
+                        flash(String(e), "err")
+                      )
+                    }
+                    className="cursor-pointer rounded-xl border border-white/12 bg-white/[0.05] px-3 py-1.5 font-medium text-rose-100 transition hover:border-rose-400/45 hover:bg-rose-500/18"
+                  >
+                    试撕凌晨三点时光便签
+                  </button>
+                  <button
+                    onClick={() =>
+                      void call("trigger_close_rescue_demo").catch((e) =>
+                        flash(String(e), "err")
+                      )
+                    }
+                    className="cursor-pointer rounded-xl border border-white/12 bg-white/[0.05] px-3 py-1.5 font-medium text-amber-100 transition hover:border-amber-300/45 hover:bg-amber-400/18"
+                  >
+                    关窗小救星举牌（Ctrl+S）
+                  </button>
                 </div>
               </section>
 

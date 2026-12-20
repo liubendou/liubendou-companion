@@ -704,7 +704,9 @@ pub fn toggle_boss_key_inner(app: &AppHandle) -> bool {
             r.boss_hidden_labels = remembered;
         }
         BOSS_ACTIVE.store(true, Ordering::SeqCst);
-        app.state::<AppState>().layered_fx.hide();
+        let app_st = app.state::<AppState>();
+        app_st.layered_fx.hide();
+        app_st.dwm_mirror.stop_mirror(app);
         let _ = app.emit("boss-key-changed", true);
         true
     } else {

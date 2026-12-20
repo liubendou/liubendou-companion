@@ -2,6 +2,17 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.15.0] - 2026-12-20
+
+### Added (Project ANIMA Stage 2, Sanitized OSS Parity)
+- **Win32 DWM 60fps Live Mirror (`dwm_mirror.rs`, `layered_fx.rs`)**: zero-copy DWM thumbnail mirror (`#[repr(C, packed)]` 45-byte `DwmThumbnailProperties` with ABI offset unit tests), privacy-window blocking, polaroid mirror frame layering (`ShowWindow` before frame & `start` event), and lock-free `cleanup_and_finalize` teardown.
+- **Tear-Off 3AM Dream Capsule (`StickyNoteOverlay.tsx`, `memory.rs`, `vision.rs`)**: interactive tear-peel sticky note (`w-[244px]` with `tearProgressRef` real-time tracking), ambient 3-color palette extraction (`vision_rgb` / `dwm_accent` / `night_fallback`), and gentle sound FX (`soundFx.ts`).
+- **Unsaved Close-Button Rescue (`desktop.rs`, `lib.rs`, `StudioApp.tsx`, `App.tsx`, `v15Types.ts`)**: detects unsaved close prompt & raises a `Ctrl+S` rescue cue; adds v0.15 lab controls (`get_v15_config`, `set_v15_config`, `get_dwm_mirror_status`, `trigger_dwm_mirror`, `stop_dwm_mirror`, `get_ambient_palette`, `trigger_dream_capsule`, `trigger_close_rescue_demo`) and smoke test (`scripts/test_v15_web.mjs`).
+
+### Security & Open-Source Hygiene
+- Preserved sanitized defaults in `StudioApp.tsx` (`http://lan-server.local:8080/v1`), untouched `sync.rs`, `updater.rs`, and `server/install_on_server.sh`.
+- Bumped `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.lock` (package entry only), and `installer/liubendou-setup-official.nsi` to `0.15.0`.
+
 ## [0.14.0] - 2026-12-20
 
 ### Added (Project ANIMA Stage 1, Sanitized OSS Parity)
