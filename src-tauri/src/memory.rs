@@ -97,14 +97,34 @@ pub struct ReminderItem {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FriendPostcardMeta {
+    pub id: i64,
+    pub from_name: String,
+    pub message: String,
+    pub mood: String,
+    pub received_at: String,
+    pub seen: bool,
+    #[serde(default = "default_card_kind")]
+    pub card_kind: String,
+    #[serde(default)]
+    pub stamp: String,
+    #[serde(default)]
+    pub relay_ts: i64,
+}
+
+fn default_card_kind() -> String {
+    "note".to_string()
+}
+
 pub struct MemoryStore {
     pub(crate) conn: Connection,
-    db_path: PathBuf,
+    pub(crate) db_path: PathBuf,
     archive_paths: Vec<PathBuf>,
     lock_meta_paths: Vec<PathBuf>,
 }
 
-const CURRENT_SCHEMA_VERSION: i64 = 9;
+const CURRENT_SCHEMA_VERSION: i64 = 10;
 
 impl MemoryStore {
     pub fn open_with_archives(
@@ -120,9 +140,13 @@ impl MemoryStore {
         let existed_before = db_path.exists();
         if !existed_before {
             for arch in &archive_paths {
-                if arch.exists() && std::fs::copy(arch, db_path).is_ok() {
-                    restored = true;
-                    break;
+                if arch.exists() {
+                    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+                    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+                    if std::fs::copy(arch, db_path).is_ok() {
+                        restored = true;
+                        break;
+                    }
                 }
             }
         }
@@ -130,11 +154,12 @@ impl MemoryStore {
         let conn = Connection::open(db_path)?;
         conn.execute_batch("PRAGMA journal_mode = WAL;")?;
 
-        // 跨版本平滑迁移前自动留存快照备份（防止任何升级丢档）
+        // 跨版本平滑迁移前先刷盘 WAL 再留存快照备份（防止强杀升级后丢失未合入 WAL 的最近聊天）
         let cur_ver: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap_or(0);
         if (existed_before || restored) && cur_ver < CURRENT_SCHEMA_VERSION {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
             let snap = db_path.with_extension(format!("pre_v{}.db", CURRENT_SCHEMA_VERSION));
             if !snap.exists() {
                 let _ = std::fs::copy(db_path, &snap);
@@ -168,6 +193,23 @@ impl MemoryStore {
         );
         let _ = conn.execute(
             "ALTER TABLE sticky_notes ADD COLUMN note_kind TEXT NOT NULL DEFAULT 'text'",
+            [],
+        );
+        // v0.10.0 长期记忆扩展字段（幂等升级，兼容旧库）
+        let _ = conn.execute(
+            "ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE memories ADD COLUMN weight REAL NOT NULL DEFAULT 1.0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE memories ADD COLUMN recall_count INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE memories ADD COLUMN last_recalled_at TEXT NOT NULL DEFAULT ''",
             [],
         );
 
@@ -325,18 +367,37 @@ impl MemoryStore {
             CREATE INDEX IF NOT EXISTS idx_dreams_read ON dreams(is_read, id);
             CREATE INDEX IF NOT EXISTS idx_capsules_unlock ON time_capsules(unlock_at);
             CREATE INDEX IF NOT EXISTS idx_song_mem_last ON song_memories(last_heard);
-            PRAGMA user_version = 9;",
+            CREATE INDEX IF NOT EXISTS idx_memories_pinned ON memories(pinned, id);
+            PRAGMA user_version = 10;",
         )?;
 
-        Ok((
-            Self {
-                conn,
-                db_path: db_path.to_path_buf(),
-                archive_paths,
-                lock_meta_paths,
-            },
-            restored,
-        ))
+        // v0.10.0 SQLite FTS5 中文 2-gram 全量长期记忆索引
+        let _ = conn.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content_bi, memory_id UNINDEXED);",
+        );
+
+        // v0.13.0 好友串门 2.0：幂等迁移 friend_postcards 增加 card_kind / stamp / relay_ts
+        let _ = conn.execute(
+            "ALTER TABLE friend_postcards ADD COLUMN card_kind TEXT NOT NULL DEFAULT 'note'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE friend_postcards ADD COLUMN stamp TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE friend_postcards ADD COLUMN relay_ts INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+
+        let store = Self {
+            conn,
+            db_path: db_path.to_path_buf(),
+            archive_paths,
+            lock_meta_paths,
+        };
+        store.reindex_memories_fts_if_empty();
+        Ok((store, restored))
     }
 
     pub fn sync_archive_backup(&self, hormones: &HormoneState) {
@@ -454,11 +515,12 @@ impl MemoryStore {
             if total >= threshold && !unlocked.contains(&threshold) {
                 unlocked.push(threshold);
                 self.save_unlocked_milestones(&unlocked);
-                let now = chrono::Local::now().format("%Y-%m-%d").to_string();
-                let mem = format!("{} 达成{}：我对他说了「{}」", now, title, quote);
+                let now_day = chrono::Local::now().format("%Y-%m-%d").to_string();
+                let now_ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                let mem = format!("{} 达成{}：我对他说了「{}」", now_day, title, quote);
                 let _ = self.conn.execute(
                     "INSERT INTO memories (kind, content, created_at) VALUES ('milestone', ?1, ?2)",
-                    params![mem, now],
+                    params![mem, now_ts],
                 );
                 let _ = self.append_message_with_os(
                     "assistant",
@@ -515,9 +577,22 @@ impl MemoryStore {
     }
 
     pub fn purge_corrupted_messages(&self) -> usize {
+        // 顺带定期清理 14 天前的窗口活动流水与已撕掉的历史便签，保持轻量库体积
+        let cutoff_date = (chrono::Local::now() - chrono::Duration::days(14))
+            .format("%Y-%m-%d")
+            .to_string();
+        let _ = self.conn.execute(
+            "DELETE FROM daily_activity WHERE act_date < ?1",
+            params![cutoff_date],
+        );
+        let _ = self.conn.execute(
+            "DELETE FROM sticky_notes WHERE torn = 1 AND id NOT IN (SELECT id FROM sticky_notes ORDER BY id DESC LIMIT 60)",
+            [],
+        );
+
         let Ok(mut stmt) = self
             .conn
-            .prepare("SELECT id, content FROM messages WHERE role = 'assistant'")
+            .prepare("SELECT id, content FROM messages WHERE role = 'assistant' ORDER BY id DESC LIMIT 200")
         else {
             return 0;
         };
@@ -752,11 +827,12 @@ impl MemoryStore {
         let _ = self
             .conn
             .execute("UPDATE sticky_notes SET torn = 1 WHERE id = ?1", params![id]);
-        let now = chrono::Local::now().format("%m月%d日").to_string();
+        let day_label = chrono::Local::now().format("%m月%d日").to_string();
+        let now_ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let single_line = text.replace('\n', " ");
         let _ = self.conn.execute(
             "INSERT INTO memories (kind, content, created_at) VALUES ('note', ?1, ?2)",
-            params![format!("{}我贴在桌面的便签：{}", now, single_line), now],
+            params![format!("{}我贴在桌面的便签：{}", day_label, single_line), now_ts],
         );
         Some(text)
     }
@@ -786,74 +862,29 @@ impl MemoryStore {
         };
 
         if let Some(k) = kind {
-            let now = chrono::Local::now().format("%m月%d日").to_string();
-            let entry = format!("{}用户说过：{}", now, trimmed);
+            let day_label = chrono::Local::now().format("%m月%d日").to_string();
+            let now_ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            let entry = format!("{}用户说过：{}", day_label, trimmed);
             let _ = self.conn.execute(
                 "INSERT INTO memories (kind, content, created_at) VALUES (?1, ?2, ?3)",
-                params![k, entry, now],
+                params![k, entry, now_ts],
             );
         }
     }
 
     pub fn record_uninstall_reunion(&self) {
-        let now = chrono::Local::now().format("%m月%d日").to_string();
-        let entry = format!("{}用户曾经冲动卸载过我，但后来又重新把我装回来了", now);
+        let day_label = chrono::Local::now().format("%m月%d日").to_string();
+        let now_ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let entry = format!("{}用户曾经冲动卸载过我，但后来又重新把我装回来了", day_label);
         let _ = self.conn.execute(
             "INSERT INTO memories (kind, content, created_at) VALUES ('event', ?1, ?2)",
-            params![entry, now],
+            params![entry, now_ts],
         );
     }
 
-    /// 结合当前对话 2-gram 相关性 + 新鲜度召回最值得翻旧账的记忆
+    /// v0.10.0：委托给全量 FTS5 + 艾宾浩斯时间衰减 + 置顶必召回 + 星图 2 跳联想引擎
     pub fn recall_relevant_memories(&self, query: &str, limit: usize) -> Vec<MemoryItem> {
-        let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT id, kind, content FROM memories ORDER BY id DESC LIMIT 40")
-        else {
-            return vec![];
-        };
-        let Ok(rows) = stmt.query_map([], |r| {
-            Ok(MemoryItem {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                content: r.get(2)?,
-            })
-        }) else {
-            return vec![];
-        };
-        let all: Vec<MemoryItem> = rows.filter_map(|r| r.ok()).collect();
-        if all.len() <= limit {
-            return all;
-        }
-
-        let q_chars: Vec<char> = query
-            .chars()
-            .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
-            .collect();
-        let mut q_bigrams = Vec::new();
-        for w in q_chars.windows(2) {
-            q_bigrams.push(w.iter().collect::<String>());
-        }
-
-        let mut scored: Vec<(i32, MemoryItem)> = all
-            .into_iter()
-            .enumerate()
-            .map(|(idx, item)| {
-                let mut score = (40 - idx as i32) / 6;
-                if item.kind == "promise" || item.kind == "milestone" {
-                    score += 3;
-                }
-                for bg in &q_bigrams {
-                    if item.content.contains(bg.as_str()) {
-                        score += 8;
-                    }
-                }
-                (score, item)
-            })
-            .collect();
-
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
-        scored.into_iter().take(limit).map(|(_, it)| it).collect()
+        self.recall_memories_v10(query, limit)
     }
 
     // --- v0.6.0: 黑话词典 + 口头禅 LSM 自动偷学 ---
@@ -1140,5 +1171,92 @@ impl MemoryStore {
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
             )
             .ok()
+    }
+
+    // --- v0.13.0: 好友串门明信片 2.0 读写辅助（不改动原 add_friend_postcard / list_friend_postcards 签名） ---
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_friend_postcard_v2(
+        &self,
+        remote_id: i64,
+        from_name: &str,
+        message: &str,
+        mood: &str,
+        card_kind: &str,
+        stamp: &str,
+        relay_ts: i64,
+    ) -> Option<FriendPostcardMeta> {
+        if remote_id > 0 {
+            let dup: i64 = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM friend_postcards WHERE remote_id = ?1",
+                    params![remote_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if dup > 0 {
+                return None;
+            }
+        }
+        let kind_clean = match card_kind.trim() {
+            "snack_bomb" | "jealous_stamp" | "night_owl_badge" => card_kind.trim(),
+            _ => "note",
+        };
+        let stamp_clean: String = stamp.trim().chars().take(12).collect();
+        let now = chrono::Local::now().format("%m-%d %H:%M").to_string();
+        self.conn
+            .execute(
+                "INSERT INTO friend_postcards (remote_id, from_name, message, mood, received_at, seen, card_kind, stamp, relay_ts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8)",
+                params![
+                    remote_id,
+                    from_name.trim(),
+                    message.trim(),
+                    mood,
+                    now,
+                    kind_clean,
+                    stamp_clean,
+                    relay_ts,
+                ],
+            )
+            .ok()?;
+        let id = self.conn.last_insert_rowid();
+        Some(FriendPostcardMeta {
+            id,
+            from_name: from_name.trim().to_string(),
+            message: message.trim().to_string(),
+            mood: mood.to_string(),
+            received_at: now,
+            seen: false,
+            card_kind: kind_clean.to_string(),
+            stamp: stamp_clean,
+            relay_ts,
+        })
+    }
+
+    pub fn list_friend_postcards_v2(&self) -> Vec<FriendPostcardMeta> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT id, from_name, message, mood, received_at, seen,
+                    COALESCE(card_kind, 'note'), COALESCE(stamp, ''), COALESCE(relay_ts, 0)
+             FROM friend_postcards ORDER BY id DESC LIMIT 30",
+        ) else {
+            return vec![];
+        };
+        stmt.query_map([], |r| {
+            Ok(FriendPostcardMeta {
+                id: r.get(0)?,
+                from_name: r.get(1)?,
+                message: r.get(2)?,
+                mood: r.get(3)?,
+                received_at: r.get(4)?,
+                seen: r.get::<_, i64>(5)? != 0,
+                card_kind: r.get(6)?,
+                stamp: r.get(7)?,
+                relay_ts: r.get(8)?,
+            })
+        })
+        .ok()
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default()
     }
 }

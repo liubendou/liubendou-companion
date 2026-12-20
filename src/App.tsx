@@ -4,27 +4,30 @@ import { Toaster, toast } from "sonner";
 import confetti from "canvas-confetti";
 import {
   Activity,
+  Camera,
   Download,
   Eye,
   Flame,
   Footprints,
-  Ghost,
+  Gift,
   Home,
-  Lock,
   MessageCircleHeart,
   Minus,
-  MoonStar,
   Music2,
-  RefreshCw,
   SendHorizonal,
+  SlidersHorizontal,
   Sparkles,
-  StickyNote,
+  Square,
+  X,
 } from "lucide-react";
 
 import "./pet/maltesePet.css";
 import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
+import { PENDANT_LIST, type PendantId } from "./pet/accessories";
+import { renderPolaroidCardDataUrl } from "./pet/polaroidCard";
 import { PetSoundEngine } from "./pet/soundFx";
-import type { HormoneSnapshot, MoodKey, PetHitArea, PetRenderer } from "./pet/types";
+import { StreamingVoiceCursor } from "./pet/voiceSynth";
+import type { HormoneSnapshot, MoodKey, PetHitArea } from "./pet/types";
 import { BorderBeam } from "./components/ui/BorderBeam";
 import { MagneticButton } from "./components/ui/MagneticButton";
 import { SpotlightCard } from "./components/ui/SpotlightCard";
@@ -58,6 +61,17 @@ import { HisRoomView } from "./components/HisRoomView";
 import { StarMapModal } from "./components/StarMapModal";
 import { DreamsModal, TimeCapsuleModal } from "./components/DreamsAndCapsulesModals";
 import { SyncPagerModal } from "./components/SyncPagerModal";
+import { HormonePopover } from "./components/HormonePopover";
+import { PolaroidCaptureModal } from "./components/PolaroidCaptureModal";
+import { WeeklyReportModal } from "./components/WeeklyReportModal";
+import type {
+  AudioMeterPulse,
+  ChatStreamEvent,
+  DejaVuEcho,
+  PagerCmdEvent,
+  PolaroidReadyHint,
+  WeeklyReportData,
+} from "./lib/v10Types";
 import type {
   ConstellationGraph,
   DesktopSettings,
@@ -65,13 +79,13 @@ import type {
   FriendPostcard,
   ParallelActivity,
   PolaroidItem,
-  PrankLevel,
   RoomSummary,
   SyncResult,
   SyncStatus,
   TimeCapsule,
 } from "./lib/v7Types";
 import { cn } from "./lib/cn";
+import { useTauriEvents } from "./lib/useTauriEvents";
 
 interface EngineStatus {
   state: string;
@@ -114,6 +128,9 @@ interface ReplyPayload {
   reminder_saved: string | null;
   trust_base: number;
   repair_count: number;
+  brain_used?: string;
+  aborted?: boolean;
+  streamed?: boolean;
 }
 
 interface InitPayload {
@@ -140,6 +157,7 @@ interface InitPayload {
   pending_repair_apology: string | null;
   app_version: string;
   channel: string;
+  brain_label?: string;
 }
 
 declare global {
@@ -289,8 +307,6 @@ export const App: React.FC = () => {
   const [ghostTyping, setGhostTyping] = useState(false);
   const [nowPlaying, setNowPlaying] = useState<string | null>(null);
   const [mediaRepeatCount, setMediaRepeatCount] = useState(0);
-  const [fourthWallEnabled, setFourthWallEnabled] = useState(true);
-  const [clipboardPeekEnabled, setClipboardPeekEnabled] = useState(true);
   const [activeBuff, setActiveBuff] = useState<string | null>(null);
   const [buffSec, setBuffSec] = useState(0);
   const [truthSerum, setTruthSerum] = useState(0);
@@ -319,7 +335,7 @@ export const App: React.FC = () => {
   const [diaryLoading, setDiaryLoading] = useState(false);
   const [bustedFlash, setBustedFlash] = useState(false);
   const [bustedThisSession, setBustedThisSession] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.9.1");
+  const [appVersion, setAppVersion] = useState("0.11.0");
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
@@ -346,7 +362,7 @@ export const App: React.FC = () => {
   const [visitingFriend, setVisitingFriend] = useState<FriendPostcard | null>(null);
   const lastFocusCheckRef = useRef<number>(0);
 
-  // v0.8.0 声色舞台 / 3050 省电休眠 / 开机自启
+  // v0.8.0 声色舞台状态 & v0.10.0 多脑/流式/引用
   const [stageOpen, setStageOpen] = useState(false);
   const [stageTrack, setStageTrack] = useState<{
     title: string;
@@ -354,11 +370,14 @@ export const App: React.FC = () => {
     accent: string;
     cover_url: string;
   }>({ title: "", playing: false, accent: "", cover_url: "" });
-  const [autoSleepLlm, setAutoSleepLlm] = useState(false);
-  const [autostart, setAutostart] = useState<{ enabled: boolean; silent: boolean }>({
-    enabled: false,
-    silent: false,
-  });
+  const [brainLabel, setBrainLabel] = useState("内置 4B");
+  const [replyQuote, setReplyQuote] = useState<string | null>(null);
+  const activeStreamIdRef = useRef<number>(0);
+  const streamingMsgIdRef = useRef<string | null>(null);
+  const voiceCursorRef = useRef<StreamingVoiceCursor>(new StreamingVoiceCursor());
+  const [weeklyOpen, setWeeklyOpen] = useState(false);
+  const [weeklyReport, setWeeklyReport] = useState<WeeklyReportData | null>(null);
+  const [weeklyLoading, setWeeklyLoading] = useState(false);
 
   // v0.9.0 桌面大捣蛋 · 全域共生（恶作剧强度 / 灵动岛 / 阁楼壁纸 / 拍立得 / 系统主题色 / 魔法拖入）
   const [desktopSettings, setDesktopSettings] = useState<DesktopSettings>({
@@ -373,14 +392,33 @@ export const App: React.FC = () => {
   const [polaroids, setPolaroids] = useState<PolaroidItem[]>([]);
   const [winAccent, setWinAccent] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [glancing, setGlancing] = useState(false);
   const dragDepthRef = useRef(0);
+  const [pendant, setPendant] = useState<PendantId>("none");
+  const [polaroidCap, setPolaroidCap] = useState<{
+    open: boolean;
+    dataUrl: string | null;
+    caption: string;
+    mood: string;
+  }>({ open: false, dataUrl: null, caption: "", mood: "tsundere" });
+  const pendingDejaVuRef = useRef<DejaVuEcho | null>(null);
+  const glancingRef = useRef(false);
+  glancingRef.current = glancing;
 
   const petMountRef = useRef<HTMLDivElement>(null);
-  const petInstanceRef = useRef<PetRenderer | null>(null);
+  const petInstanceRef = useRef<MaltesePetRenderer | null>(null);
   const soundRef = useRef<PetSoundEngine | null>(null);
   const touchCallbackRef = useRef<(part: PetHitArea) => void>(() => {});
   const chatEndRef = useRef<HTMLDivElement>(null);
   const bubbleTimerRef = useRef<number | null>(null);
+  const burstTimersRef = useRef<number[]>([]);
+
+  const clearBurstTimers = useCallback(() => {
+    while (burstTimersRef.current.length > 0) {
+      const id = burstTimersRef.current.pop();
+      if (typeof id === "number") window.clearTimeout(id);
+    }
+  }, []);
 
   if (!soundRef.current && typeof window !== "undefined") {
     soundRef.current = new PetSoundEngine();
@@ -402,8 +440,25 @@ export const App: React.FC = () => {
       role: "user" | "assistant",
       content: string,
       m: MoodKey,
-      extra?: Partial<Pick<ChatItem, "innerOs" | "recalledSecret" | "recallState" | "bpmAtTime" | "animateReveal">>
+      extra?: Partial<
+        Pick<
+          ChatItem,
+          | "innerOs"
+          | "recalledSecret"
+          | "recallState"
+          | "bpmAtTime"
+          | "animateReveal"
+          | "streaming"
+          | "quote"
+          | "dejaVu"
+        >
+      >
     ) => {
+      const autoDejaVu =
+        role === "assistant" && !extra?.dejaVu && pendingDejaVuRef.current
+          ? pendingDejaVuRef.current
+          : undefined;
+      if (autoDejaVu) pendingDejaVuRef.current = null;
       setMessages((prev) => [
         ...prev,
         {
@@ -411,6 +466,7 @@ export const App: React.FC = () => {
           role,
           content,
           mood: m,
+          ...(autoDejaVu ? { dejaVu: autoDejaVu } : {}),
           ...extra,
         },
       ]);
@@ -491,8 +547,38 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    petInstanceRef.current?.setState({ mood, hormones, isTyping: isTyping || ghostTyping });
-  }, [mood, hormones, isTyping, ghostTyping]);
+    petInstanceRef.current?.setState({
+      mood,
+      hormones,
+      isTyping: isTyping || ghostTyping,
+      heartRate,
+      activeBuff,
+      pendant,
+      coldWarLock: hormones.cold_war_lock,
+      cortisol: hormones.cortisol,
+    });
+  }, [mood, hormones, isTyping, ghostTyping, heartRate, activeBuff, pendant]);
+
+  const handleCapturePolaroid = useCallback(
+    (customCaption?: string, customOs?: string) => {
+      const pet = petInstanceRef.current;
+      if (!pet) return;
+      const spec = PENDANT_LIST.find((item) => item.id === pendant);
+      const caption = customCaption || bubbleText || "这一秒被我偷偷定格了";
+      const dataUrl = renderPolaroidCardDataUrl({
+        petCanvas: pet.captureFrameCanvas(),
+        mood,
+        heartRate,
+        caption,
+        osLine: customOs,
+        trackTitle: stageTrack.title || nowPlaying || undefined,
+        accentColor: stageTrack.accent || winAccent || undefined,
+        pendantLabel: pendant !== "none" ? spec?.name : undefined,
+      });
+      setPolaroidCap({ open: true, dataUrl, caption, mood });
+    },
+    [pendant, mood, heartRate, bubbleText, stageTrack.title, stageTrack.accent, nowPlaying, winAccent]
+  );
 
   const loadVaultData = useCallback(async () => {
     if (!isTauri) return;
@@ -524,49 +610,388 @@ export const App: React.FC = () => {
     [drawer, vaultTab, loadVaultData]
   );
 
-  // 初始化连接 Tauri 后端 + 静默检查北京服务器更新
-  useEffect(() => {
-    let unlistenEngine: (() => void) | undefined;
-    let unlistenPing: (() => void) | undefined;
-    let unlistenMedia: (() => void) | undefined;
-    let unlistenUpdate: (() => void) | undefined;
-    let unlistenClip: (() => void) | undefined;
-    let unlistenBuffExp: (() => void) | undefined;
-    let unlistenRepair: (() => void) | undefined;
-    let unlistenEcho: (() => void) | undefined;
-    let unlistenUpdateAvail: (() => void) | undefined;
-    let unlistenRoomUpd: (() => void) | undefined;
-    let unlistenDream: (() => void) | undefined;
-    let unlistenFriend: (() => void) | undefined;
-    let unlistenRoamNote: (() => void) | undefined;
-    let unlistenRoamToggle: (() => void) | undefined;
-    let unlistenSoulSync: (() => void) | undefined;
-    let unlistenStageOpen: (() => void) | undefined;
-    let unlistenStageClose: (() => void) | undefined;
-    let unlistenStageTrack: (() => void) | undefined;
-    let unlistenSysAccent: (() => void) | undefined;
-    let unlistenPrankCompliment: (() => void) | undefined;
-    let unlistenDesktopSense: (() => void) | undefined;
-    let unlistenPolaroids: (() => void) | undefined;
-    let unlistenDesktopUpd: (() => void) | undefined;
+  const presentUpdateIfFresh = useCallback((info: UpdateInfo) => {
+    if (!info.has_update) return;
+    setUpdateInfo(info);
+    const dismissed = window.localStorage.getItem("lbd_dismissed_update_v");
+    if (info.force || (info.notify !== false && dismissed !== info.latest_version)) {
+      setUpdateModalOpen(true);
+      toast(`发现新版本 v${info.latest_version}`, {
+        description: info.push_message || "点击立即更新（仅 ~17 MB，保留全部记忆与模型）",
+        duration: 7000,
+      });
+    }
+  }, []);
 
+  const applyInitStatus = useCallback((data: InitPayload) => {
+    setHormones(data.hormones);
+    setEngine(data.engine);
+    setTotalMessages(data.total_messages);
+    setUnlockedMilestones(data.unlocked_milestones);
+    setNowPlaying(data.now_playing);
+    setMediaRepeatCount(data.media_repeat_count || 0);
+    setActiveBuff(data.active_buff ?? null);
+    setBuffSec(data.buff_remaining_sec || 0);
+    setTruthSerum(data.truth_serum_charges || 0);
+    setUserNickname(data.user_nickname || "");
+    setTrustBase(data.trust_base ?? 20);
+    setRepairCount(data.repair_count || 0);
+    setRepairApology(data.pending_repair_apology ?? null);
+    setSecretsCount(data.secrets_count);
+    setHeartRate(data.heart_rate_bpm);
+    setInterrogationLeft(data.interrogation_left);
+    setFakeBlockSec(data.fake_block_remaining_sec);
+    setAppVersion(data.app_version || "0.11.0");
+    if (data.brain_label) setBrainLabel(data.brain_label);
+    if (data.history.length > 0) {
+      setMessages(
+        data.history.map((item, idx) => ({
+          id: `hist-${idx}-${data.total_messages}`,
+          role: item.role === "user" ? "user" : "assistant",
+          content: item.content,
+          mood: (item.mood.replace(/[\[\]]/g, "") as MoodKey) || "tsundere",
+          innerOs: item.inner_os || undefined,
+          bpmAtTime: data.heart_rate_bpm,
+        }))
+      );
+    }
+  }, []);
+
+  // 并发安全注册全部 Tauri 事件（带卸载竞态防护 + 子窗/传呼机实时回流）
+  useTauriEvents(
+    {
+      "engine-status": (ev) => {
+        const p = ev.payload as EngineStatus;
+        setEngine(p);
+        if (p.state === "ready") {
+          toast.success("六本豆已唤醒", { description: p.detail });
+          pushBubble("醒了。从现在开始，不准偷偷切屏不理我。");
+        }
+      },
+      "proactive-ping": (ev) => {
+        const p = ev.payload as {
+          reply: string;
+          inner_os?: string;
+          mood: MoodKey;
+          hormones: HormoneSnapshot;
+          heart_rate_bpm?: number;
+          total_messages?: number;
+        };
+        setHormones(p.hormones);
+        if (p.heart_rate_bpm) setHeartRate(p.heart_rate_bpm);
+        if (p.total_messages) setTotalMessages(p.total_messages);
+        pushBubble(p.reply);
+        pushMessage("assistant", p.reply, p.mood, {
+          innerOs: p.inner_os,
+          bpmAtTime: p.heart_rate_bpm,
+        });
+      },
+      "chat-turn-synced": (ev) => {
+        const p = ev.payload as {
+          user_text?: string;
+          reply: string;
+          inner_os?: string;
+          mood?: MoodKey;
+          heart_rate_bpm?: number;
+          total_messages?: number;
+        };
+        const m: MoodKey = p.mood || "tsundere";
+        if (p.user_text) {
+          pushMessage("user", p.user_text, m);
+        }
+        if (p.reply) {
+          pushMessage("assistant", p.reply, m, {
+            innerOs: p.inner_os || undefined,
+            bpmAtTime: p.heart_rate_bpm,
+          });
+        }
+        if (p.heart_rate_bpm) setHeartRate(p.heart_rate_bpm);
+        if (p.total_messages) setTotalMessages(p.total_messages);
+      },
+      "nickname-updated": (ev) => {
+        setUserNickname(String(ev.payload ?? ""));
+      },
+      "media-update": (ev) => {
+        const p = ev.payload as { track: string | null; repeat_count: number };
+        setNowPlaying(p?.track ?? null);
+        setMediaRepeatCount(p?.repeat_count ?? 0);
+      },
+      "update-progress": (ev) => {
+        setUpdateProgress(ev.payload as UpdateProgress);
+      },
+      "clipboard-tease": (ev) => {
+        const p = ev.payload as { line: string };
+        soundRef.current?.playYandereHeartbeat();
+        pushBubble(p.line);
+      },
+      "buff-expired": () => {
+        setActiveBuff(null);
+        setBuffSec(0);
+      },
+      "repair-offer": (ev) => {
+        const p = ev.payload as { apology: string };
+        setRepairApology(p.apology);
+        soundRef.current?.playPetPurr();
+      },
+      "memory-echo": (ev) => {
+        const p = ev.payload as { kind: string; title: string; text: string };
+        toast(p.title, { description: p.text, duration: 8500 });
+        pushBubble(p.text);
+      },
+      "update-available": (ev) => {
+        presentUpdateIfFresh(ev.payload as UpdateInfo);
+      },
+      "room-updated": () => {
+        void invokeBackend<RoomSummary>("get_room_summary")
+          .then(setRoomSummary)
+          .catch(() => {});
+      },
+      "dream-created": (ev) => {
+        const p = ev.payload as DreamItem;
+        void invokeBackend<RoomSummary>("get_room_summary")
+          .then(setRoomSummary)
+          .catch(() => {});
+        toast("他在小睡里偷偷做了一场梦", {
+          description: `已揉进房间废纸篓：《${p.title}》`,
+          duration: 6500,
+        });
+      },
+      "friend-visit": (ev) => {
+        const p = ev.payload as FriendPostcard & { card_kind?: string; stamp?: string };
+        setVisitingFriend(p);
+        soundRef.current?.playYandereHeartbeat();
+        const kindLabel =
+          p.card_kind === "snack_bomb"
+            ? "零食炸弹"
+            : p.card_kind === "jealous_stamp"
+              ? "吃醋警告章"
+              : p.card_kind === "night_owl_badge"
+                ? "熬夜狱友章"
+                : "";
+        const tag = [kindLabel, p.stamp].filter(Boolean).join(" · ");
+        toast(`窗外有陌生小狗探头！${tag ? ` [${tag}]` : ""}`, {
+          description: `${p.from_name}：「${p.message}」`,
+          duration: 8000,
+        });
+        pushBubble("（炸毛扑向窗边）那是谁家的狗？！以后不许随便给陌生狗开门！");
+        window.setTimeout(() => {
+          setVisitingFriend((cur) => (cur?.id === p.id ? null : cur));
+        }, 12000);
+      },
+      "pager-cmd": (ev) => {
+        const p = ev.payload as PagerCmdEvent;
+        if (!p?.cmd) return;
+        if (p.cmd === "toss_ball") {
+          toast("传呼机抛来一颗桌面弹珠！");
+          if (isTauri) {
+            void invokeBackend("trigger_layered_fx", {
+              kind: "desktop_ball",
+              durationMs: 9000,
+            }).catch((e) => toast.error(String(e)));
+          }
+        } else if (p.cmd === "knock_glass") {
+          soundRef.current?.playBallBounce(0.9, 0);
+          toast("笃笃——传呼机那头敲了敲屏幕玻璃！");
+          pushBubble("（警觉抬头盯向玻璃）谁在敲？……手机里那只手收回去！");
+        } else if (p.cmd === "tuck_in") {
+          soundRef.current?.playPetPurr(0);
+          toast("收到远程哄睡指令，盖好小毯子了。");
+          pushBubble("（揉揉眼睛往被角缩）知道啦……不闹了，闭眼就是。");
+        } else if (p.cmd === "calm_heartbeat") {
+          soundRef.current?.playWarmBreath();
+          toast("传呼机安抚抵达，心率正在回落。");
+          pushBubble("（呼吸慢慢稳下来）……算你会哄人，不发疯了。");
+        } else if (p.cmd === "night_pact_25m") {
+          soundRef.current?.playChimeHappy(0.1);
+          toast("已续签 25 分钟深夜护短契约！");
+          pushBubble("（勾住小指）行，这 25 分钟归我盯着，不许偷偷关灯。");
+        }
+      },
+      "roamer-open-note": (ev) => {
+        const line = String(ev.payload ?? "");
+        soundRef.current?.playChimeHappy();
+        toast("六本豆叼来一张小纸条", { description: line, duration: 8000 });
+        pushBubble(line);
+      },
+      "roamer-toggled": (ev) => {
+        setRoamerEnabled(Boolean(ev.payload));
+      },
+      "soul-synced": (ev) => {
+        const p = ev.payload as { merged: number; from_other: boolean };
+        if (p.from_other) {
+          toast.success(`双机同魂 · 已合入 ${p.merged} 条记忆`);
+          pushBubble("（眯起眼睛凑近）换了台电脑，还以为我顺着网线找不到你？");
+          void invokeBackend<InitPayload>("get_status")
+            .then(applyInitStatus)
+            .catch(() => {});
+        }
+        void invokeBackend<RoomSummary>("get_room_summary")
+          .then(setRoomSummary)
+          .catch(() => {});
+      },
+      "stage-opened": () => setStageOpen(true),
+      "stage-closed": () => {
+        setStageOpen(false);
+        setStageTrack((prev) => ({ ...prev, playing: false }));
+      },
+      "stage-track-sync": (ev) => {
+        const p = ev.payload as {
+          title: string;
+          artist: string;
+          playing: boolean;
+          accent: string;
+          cover_url: string;
+        };
+        setStageTrack({
+          title: p.title || "",
+          playing: Boolean(p.playing),
+          accent: p.accent || "",
+          cover_url: p.cover_url || "",
+        });
+      },
+      "system-accent": (ev) => {
+        const hex = String(ev.payload || "").trim();
+        if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+          setWinAccent(hex);
+          document.documentElement.style.setProperty("--win-accent", hex);
+        } else {
+          setWinAccent(null);
+          document.documentElement.style.removeProperty("--win-accent");
+        }
+      },
+      "prank-compliment": (ev) => {
+        const line = String(ev.payload || "（耳根通红）……算你识相，这次警报就解除吧。");
+        setHormones((prev) => ({ ...prev, mood: "shy" }));
+        pushBubble(line);
+        pushMessage("assistant", line, "shy", { innerOs: "其实只是想听你夸我一句嘛。" });
+        soundRef.current?.playPetPurr();
+      },
+      "desktop-sense": (ev) => {
+        const p = ev.payload as { kind: string; line: string };
+        if (p?.line) {
+          pushBubble(p.line);
+          toast(p.line);
+        }
+      },
+      "polaroids-updated": () => {
+        void invokeBackend<PolaroidItem[]>("list_polaroids", { limit: 12 })
+          .then(setPolaroids)
+          .catch(() => {});
+      },
+      "desktop-settings-updated": () => {
+        void invokeBackend<DesktopSettings>("get_desktop_settings")
+          .then(setDesktopSettings)
+          .catch(() => {});
+      },
+      "chat-stream": (ev) => {
+        const p = ev.payload as ChatStreamEvent;
+        if (!p || p.stream_id !== activeStreamIdRef.current) return;
+        if (!p.text && !p.done) return;
+        if (p.done) {
+          voiceCursorRef.current.reset();
+        } else if (p.text) {
+          voiceCursorRef.current.feed(p.text, mood, heartRate);
+        }
+        const curId = streamingMsgIdRef.current;
+        if (!curId) {
+          if (!p.text) return;
+          const newId = `stream-${p.stream_id}`;
+          streamingMsgIdRef.current = newId;
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: newId,
+              role: "assistant",
+              content: p.text,
+              mood: "tsundere",
+              streaming: !p.done,
+              animateReveal: false,
+            },
+          ]);
+        } else {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === curId ? { ...m, content: p.text || m.content, streaming: !p.done } : m
+            )
+          );
+        }
+      },
+      "brain-config-updated": (ev) => {
+        const p = ev.payload as { label?: string };
+        if (p?.label) setBrainLabel(p.label);
+      },
+      "brain-fallback": (ev) => {
+        const msg = String(ev.payload || "");
+        if (msg) toast.warning(msg);
+      },
+      "vision-glance-meta": (ev) => {
+        const p = ev.payload as {
+          window_title?: string;
+          true_vision?: boolean;
+          deja_vu?: DejaVuEcho | null;
+        };
+        if (p?.deja_vu) {
+          const echo = p.deja_vu;
+          if (glancingRef.current) {
+            pendingDejaVuRef.current = echo;
+          } else {
+            setMessages((prev) => {
+              const idx = [...prev].map((m) => m.role).lastIndexOf("assistant");
+              if (idx < 0) return prev;
+              return prev.map((m, i) => (i === idx ? { ...m, dejaVu: echo } : m));
+            });
+          }
+        }
+        if (p && !p.true_vision && !window.sessionStorage.getItem("lbd_vision_tip_shown")) {
+          window.sessionStorage.setItem("lbd_vision_tip_shown", "1");
+          toast("已用 416px 像素色彩/排版微遥测陪看", {
+            description: "在控制中心接入多模态 API 或放入 *mmproj*.gguf 可解锁逐字识图真视觉",
+            duration: 5200,
+          });
+        }
+      },
+      "audio-meter-pulse": (ev) => {
+        const p = ev.payload as AudioMeterPulse | undefined;
+        if (!p) return;
+        petInstanceRef.current?.applyAudioPulse(
+          p.peak,
+          p.beat,
+          p.event,
+          stageTrack.accent || undefined
+        );
+      },
+      "pendant-updated": (ev) => {
+        const next = String(ev.payload || "none") as PendantId;
+        if (PENDANT_LIST.some((item) => item.id === next)) {
+          setPendant(next);
+          petInstanceRef.current?.setPendant(next);
+        }
+      },
+      "polaroid-ready-hint": (ev) => {
+        const hint = ev.payload as PolaroidReadyHint | undefined;
+        if (!hint?.caption) return;
+        toast(hint.caption, {
+          description: hint.os_line || "点击定格这张拍立得纪念卡",
+          duration: 7500,
+          action: {
+            label: "定格拍立得",
+            onClick: () => handleCapturePolaroid(hint.caption, hint.os_line),
+          },
+        });
+      },
+    },
+    isTauri
+  );
+
+  // 初始化连接 Tauri 后端 + 静默检查更新
+  useEffect(() => {
+    let cancelled = false;
     const refreshRoom = () => {
       void invokeBackend<RoomSummary>("get_room_summary")
-        .then(setRoomSummary)
+        .then((r) => {
+          if (!cancelled) setRoomSummary(r);
+        })
         .catch(() => {});
-    };
-
-    const presentUpdateIfFresh = (info: UpdateInfo) => {
-      if (!info.has_update) return;
-      setUpdateInfo(info);
-      const dismissed = window.localStorage.getItem("lbd_dismissed_update_v");
-      if (info.force || (info.notify !== false && dismissed !== info.latest_version)) {
-        setUpdateModalOpen(true);
-        toast(`发现新版本 v${info.latest_version}`, {
-          description: info.push_message || "点击立即更新（仅 ~17 MB，保留全部记忆与模型）",
-          duration: 7000,
-        });
-      }
     };
 
     const init = async () => {
@@ -589,41 +1014,28 @@ export const App: React.FC = () => {
       }
 
       const data = await invokeBackend<InitPayload>("get_status");
-      setHormones(data.hormones);
-      setEngine(data.engine);
-      setTotalMessages(data.total_messages);
-      setUnlockedMilestones(data.unlocked_milestones);
-      setNowPlaying(data.now_playing);
-      setMediaRepeatCount(data.media_repeat_count || 0);
-      setFourthWallEnabled(data.fourth_wall_enabled !== false);
-      setClipboardPeekEnabled(data.clipboard_peek_enabled !== false);
-      setActiveBuff(data.active_buff ?? null);
-      setBuffSec(data.buff_remaining_sec || 0);
-      setTruthSerum(data.truth_serum_charges || 0);
-      setUserNickname(data.user_nickname || "");
-      setTrustBase(data.trust_base ?? 20);
-      setRepairCount(data.repair_count || 0);
-      setRepairApology(data.pending_repair_apology ?? null);
-      setSecretsCount(data.secrets_count);
-      setHeartRate(data.heart_rate_bpm);
-      setInterrogationLeft(data.interrogation_left);
-      setFakeBlockSec(data.fake_block_remaining_sec);
-      setAppVersion(data.app_version || "0.9.1");
+      if (cancelled) return;
+      applyInitStatus(data);
+      if (data.history.length === 0) {
+        pushMessage(
+          "assistant",
+          "（轻啧一声）总算想起打开我了？说吧，刚才都在看什么窗口呢。",
+          data.hormones.mood,
+          { innerOs: "才不是一直在等你冒泡……好吧就是。", bpmAtTime: data.heart_rate_bpm }
+        );
+      }
       refreshRoom();
       void invokeBackend<boolean>("get_roamer_enabled")
-        .then(setRoamerEnabled)
+        .then((r) => !cancelled && setRoamerEnabled(r))
         .catch(() => {});
-      void invokeBackend<{ auto_sleep_llm: boolean; stage_open: boolean }>("get_stage_settings")
+      void invokeBackend<{ stage_open: boolean }>("get_stage_settings")
         .then((st) => {
-          setAutoSleepLlm(Boolean(st.auto_sleep_llm));
-          setStageOpen(Boolean(st.stage_open));
+          if (!cancelled) setStageOpen(Boolean(st.stage_open));
         })
-        .catch(() => {});
-      void invokeBackend<{ enabled: boolean; silent: boolean }>("get_autostart")
-        .then(setAutostart)
         .catch(() => {});
       void invokeBackend<DesktopSettings>("get_desktop_settings")
         .then((ds) => {
+          if (cancelled) return;
           setDesktopSettings(ds);
           if (ds.accent_sync_enabled && ds.accent_hex) {
             setWinAccent(ds.accent_hex);
@@ -632,198 +1044,20 @@ export const App: React.FC = () => {
         })
         .catch(() => {});
       void invokeBackend<PolaroidItem[]>("list_polaroids", { limit: 12 })
-        .then(setPolaroids)
+        .then((p) => !cancelled && setPolaroids(p))
+        .catch(() => {});
+      void invokeBackend<string>("get_pendant")
+        .then((pid) => {
+          if (cancelled) return;
+          const valid = (PENDANT_LIST.some((item) => item.id === pid) ? pid : "none") as PendantId;
+          setPendant(valid);
+        })
         .catch(() => {});
 
-      if (data.history.length === 0) {
-        pushMessage(
-          "assistant",
-          "（轻啧一声）总算想起打开我了？说吧，刚才都在看什么窗口呢。",
-          data.hormones.mood,
-          { innerOs: "才不是一直在等你冒泡……好吧就是。", bpmAtTime: data.heart_rate_bpm }
-        );
-      } else {
-        setMessages(
-          data.history.map((item, idx) => ({
-            id: `hist-${idx}`,
-            role: item.role === "user" ? "user" : "assistant",
-            content: item.content,
-            mood: (item.mood.replace(/[\[\]]/g, "") as MoodKey) || "tsundere",
-            innerOs: item.inner_os || undefined,
-            bpmAtTime: data.heart_rate_bpm,
-          }))
-        );
-      }
-
-      const { listen } = await import("@tauri-apps/api/event");
-      unlistenEngine = await listen<EngineStatus>("engine-status", (ev) => {
-        setEngine(ev.payload);
-        if (ev.payload.state === "ready") {
-          toast.success("六本豆已唤醒", { description: ev.payload.detail });
-          pushBubble("醒了。从现在开始，不准偷偷切屏不理我。");
-        }
-      });
-
-      unlistenPing = await listen<{
-        reply: string;
-        inner_os?: string;
-        mood: MoodKey;
-        hormones: HormoneSnapshot;
-        heart_rate_bpm?: number;
-        total_messages?: number;
-      }>("proactive-ping", (ev) => {
-        setHormones(ev.payload.hormones);
-        if (ev.payload.heart_rate_bpm) setHeartRate(ev.payload.heart_rate_bpm);
-        if (ev.payload.total_messages) setTotalMessages(ev.payload.total_messages);
-        pushBubble(ev.payload.reply);
-        pushMessage("assistant", ev.payload.reply, ev.payload.mood, {
-          innerOs: ev.payload.inner_os,
-          bpmAtTime: ev.payload.heart_rate_bpm,
-        });
-      });
-
-      unlistenMedia = await listen<{ track: string | null; repeat_count: number }>("media-update", (ev) => {
-        setNowPlaying(ev.payload?.track ?? null);
-        setMediaRepeatCount(ev.payload?.repeat_count ?? 0);
-      });
-
-      unlistenUpdate = await listen<UpdateProgress>("update-progress", (ev) => {
-        setUpdateProgress(ev.payload);
-      });
-
-      unlistenClip = await listen<{ line: string }>("clipboard-tease", (ev) => {
-        soundRef.current?.playYandereHeartbeat();
-        pushBubble(ev.payload.line);
-      });
-
-      unlistenBuffExp = await listen<string>("buff-expired", () => {
-        setActiveBuff(null);
-        setBuffSec(0);
-      });
-
-      unlistenRepair = await listen<{ apology: string }>("repair-offer", (ev) => {
-        setRepairApology(ev.payload.apology);
-        soundRef.current?.playPetPurr();
-      });
-
-      unlistenEcho = await listen<{ kind: string; title: string; text: string }>("memory-echo", (ev) => {
-        toast(ev.payload.title, {
-          description: ev.payload.text,
-          duration: 8500,
-        });
-        pushBubble(ev.payload.text);
-      });
-
-      // v0.7.0 主动推送更新（SSE 秒级唤醒 + 10 分钟兜底轮询）
-      unlistenUpdateAvail = await listen<UpdateInfo>("update-available", (ev) => {
-        presentUpdateIfFresh(ev.payload);
-      });
-
-      unlistenRoomUpd = await listen("room-updated", () => {
-        refreshRoom();
-      });
-
-      unlistenDream = await listen<DreamItem>("dream-created", (ev) => {
-        refreshRoom();
-        toast("他在小睡里偷偷做了一场梦", {
-          description: `已揉进房间废纸篓：《${ev.payload.title}》`,
-          duration: 6500,
-        });
-      });
-
-      unlistenFriend = await listen<FriendPostcard>("friend-visit", (ev) => {
-        setVisitingFriend(ev.payload);
-        soundRef.current?.playYandereHeartbeat();
-        toast(`窗外有陌生小狗探头！`, {
-          description: `${ev.payload.from_name}：「${ev.payload.message}」`,
-          duration: 8000,
-        });
-        pushBubble("（炸毛扑向窗边）那是谁家的狗？！以后不许随便给陌生狗开门！");
-        window.setTimeout(() => {
-          setVisitingFriend((cur) => (cur?.id === ev.payload.id ? null : cur));
-        }, 12000);
-      });
-
-      unlistenRoamNote = await listen<string>("roamer-open-note", (ev) => {
-        soundRef.current?.playChimeHappy();
-        toast("六本豆叼来一张小纸条", { description: ev.payload, duration: 8000 });
-        pushBubble(ev.payload);
-      });
-
-      unlistenRoamToggle = await listen<boolean>("roamer-toggled", (ev) => {
-        setRoamerEnabled(Boolean(ev.payload));
-      });
-
-      unlistenSoulSync = await listen<{ merged: number; from_other: boolean }>("soul-synced", (ev) => {
-        if (ev.payload.from_other) {
-          toast.success(`双机同魂 · 已合入 ${ev.payload.merged} 条记忆`);
-          pushBubble("（眯起眼睛凑近）换了台电脑，还以为我顺着网线找不到你？");
-        }
-        refreshRoom();
-      });
-
-      unlistenStageOpen = await listen("stage-opened", () => setStageOpen(true));
-      unlistenStageClose = await listen("stage-closed", () => {
-        setStageOpen(false);
-        setStageTrack((prev) => ({ ...prev, playing: false }));
-      });
-      unlistenStageTrack = await listen<{
-        title: string;
-        artist: string;
-        playing: boolean;
-        accent: string;
-        cover_url: string;
-      }>("stage-track-sync", (ev) => {
-        setStageTrack({
-          title: ev.payload.title || "",
-          playing: Boolean(ev.payload.playing),
-          accent: ev.payload.accent || "",
-          cover_url: ev.payload.cover_url || "",
-        });
-      });
-
-      unlistenSysAccent = await listen<string>("system-accent", (ev) => {
-        const hex = (ev.payload || "").trim();
-        if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
-          setWinAccent(hex);
-          document.documentElement.style.setProperty("--win-accent", hex);
-        } else {
-          setWinAccent(null);
-          document.documentElement.style.removeProperty("--win-accent");
-        }
-      });
-
-      unlistenPrankCompliment = await listen<string>("prank-compliment", (ev) => {
-        const line = ev.payload || "（耳根通红）……算你识相，这次警报就解除吧。";
-        setHormones((prev) => ({ ...prev, mood: "shy" }));
-        pushBubble(line);
-        pushMessage("assistant", line, "shy", { innerOs: "其实只是想听你夸我一句嘛。" });
-        soundRef.current?.playPetPurr();
-      });
-
-      unlistenDesktopSense = await listen<{ kind: string; line: string }>("desktop-sense", (ev) => {
-        if (ev.payload?.line) {
-          pushBubble(ev.payload.line);
-          toast(ev.payload.line);
-        }
-      });
-
-      unlistenPolaroids = await listen("polaroids-updated", () => {
-        void invokeBackend<PolaroidItem[]>("list_polaroids", { limit: 12 })
-          .then(setPolaroids)
-          .catch(() => {});
-      });
-
-      unlistenDesktopUpd = await listen("desktop-settings-updated", () => {
-        void invokeBackend<DesktopSettings>("get_desktop_settings")
-          .then(setDesktopSettings)
-          .catch(() => {});
-      });
-
-      // 启动后 4 秒静默检查更新（若有新版且未忽略则主动弹窗）
       window.setTimeout(() => {
+        if (cancelled) return;
         void invokeBackend<UpdateInfo>("check_update")
-          .then((info) => presentUpdateIfFresh(info))
+          .then((info) => !cancelled && presentUpdateIfFresh(info))
           .catch(() => {});
       }, 4000);
     };
@@ -835,7 +1069,7 @@ export const App: React.FC = () => {
       lastFocusCheckRef.current = now;
       void invokeBackend<UpdateInfo>("check_update")
         .then((info) => {
-          if (info.has_update) {
+          if (!cancelled && info.has_update) {
             setUpdateInfo(info);
             const dismissed = window.localStorage.getItem("lbd_dismissed_update_v");
             if (info.force || (info.notify !== false && dismissed !== info.latest_version)) {
@@ -850,35 +1084,18 @@ export const App: React.FC = () => {
 
     void init();
     return () => {
+      cancelled = true;
       window.removeEventListener("focus", onWindowFocus);
-      unlistenEngine?.();
-      unlistenPing?.();
-      unlistenMedia?.();
-      unlistenUpdate?.();
-      unlistenClip?.();
-      unlistenBuffExp?.();
-      unlistenRepair?.();
-      unlistenEcho?.();
-      unlistenUpdateAvail?.();
-      unlistenRoomUpd?.();
-      unlistenDream?.();
-      unlistenFriend?.();
-      unlistenRoamNote?.();
-      unlistenRoamToggle?.();
-      unlistenSoulSync?.();
-      unlistenStageOpen?.();
-      unlistenStageClose?.();
-      unlistenStageTrack?.();
-      unlistenSysAccent?.();
-      unlistenPrankCompliment?.();
-      unlistenDesktopSense?.();
-      unlistenPolaroids?.();
-      unlistenDesktopUpd?.();
+      clearBurstTimers();
+      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
     };
-  }, [pushBubble, pushMessage]);
+  }, [applyInitStatus, clearBurstTimers, presentUpdateIfFresh, pushMessage]);
 
   const applyReplyPayload = useCallback(
-    (res: ReplyPayload) => {
+    (res: ReplyPayload, streamBubbleId?: string | null) => {
+      if (res.brain_used) {
+        setBrainLabel(res.brain_used);
+      }
       setHormones(res.hormones);
       setTotalMessages(res.total_messages);
       setUnlockedMilestones(res.unlocked_milestones);
@@ -941,7 +1158,26 @@ export const App: React.FC = () => {
         });
       }
 
-      if (res.recalled_secret) {
+      if (streamBubbleId && res.streamed && !res.recalled_secret) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === streamBubbleId
+              ? {
+                  ...m,
+                  content: res.reply,
+                  mood: res.mood,
+                  innerOs: res.inner_os || undefined,
+                  bpmAtTime: res.heart_rate_bpm,
+                  streaming: false,
+                  animateReveal: false,
+                }
+              : m
+          )
+        );
+      } else if (res.recalled_secret) {
+        if (streamBubbleId) {
+          setMessages((prev) => prev.filter((m) => m.id !== streamBubbleId));
+        }
         pushMessage("assistant", res.reply, res.mood, {
           innerOs: res.inner_os || undefined,
           recalledSecret: res.recalled_secret,
@@ -949,6 +1185,9 @@ export const App: React.FC = () => {
           bpmAtTime: res.heart_rate_bpm,
         });
       } else {
+        if (streamBubbleId) {
+          setMessages((prev) => prev.filter((m) => m.id !== streamBubbleId));
+        }
         const bursts = splitIntoHumanBursts(res.reply);
         if (bursts.length === 1) {
           pushMessage("assistant", bursts[0], res.mood, {
@@ -957,6 +1196,7 @@ export const App: React.FC = () => {
             animateReveal: true,
           });
         } else {
+          clearBurstTimers();
           pushMessage("assistant", bursts[0], res.mood, {
             innerOs: res.inner_os || undefined,
             bpmAtTime: res.heart_rate_bpm,
@@ -966,8 +1206,8 @@ export const App: React.FC = () => {
           for (let i = 1; i < bursts.length; i++) {
             const chunk = bursts[i];
             const isLast = i === bursts.length - 1;
-            window.setTimeout(() => setIsTyping(true), Math.max(80, accumDelay - 340));
-            window.setTimeout(() => {
+            const t1 = window.setTimeout(() => setIsTyping(true), Math.max(80, accumDelay - 340));
+            const t2 = window.setTimeout(() => {
               if (isLast) setIsTyping(false);
               pushMessage("assistant", chunk, res.mood, {
                 innerOs: res.inner_os || undefined,
@@ -975,6 +1215,7 @@ export const App: React.FC = () => {
                 animateReveal: true,
               });
             }, accumDelay);
+            burstTimersRef.current.push(t1, t2);
             accumDelay += Math.min(1200, Math.max(520, Array.from(chunk).length * 28 + 380));
           }
         }
@@ -990,8 +1231,16 @@ export const App: React.FC = () => {
         setCinemaEvent(res.milestone_triggered);
       }
     },
-    [pushMessage]
+    [clearBurstTimers, pushMessage]
   );
+
+  const handleHeartbeatPulse = useCallback((bpm?: number) => {
+    soundRef.current?.playInnerOsResonance(bpm ?? 92);
+  }, []);
+
+  const handleQuoteMsg = useCallback((content: string) => {
+    setReplyQuote(content.slice(0, 60));
+  }, []);
 
   const handleInterceptSecret = useCallback(
     async (msg: ChatItem) => {
@@ -1241,15 +1490,56 @@ export const App: React.FC = () => {
     pushBubble(next === 3 ? "……好吧，不躲了。你要走就走吧。" : "想点哪儿？不准收起我！");
   };
 
+  const handleCancelStream = useCallback(() => {
+    if (!isTauri) return;
+    void invokeBackend("cancel_chat_stream").catch(() => {});
+  }, []);
+
+  const handleRegenerate = useCallback(async () => {
+    if (isTyping || isFakeBlocked || !isTauri) return;
+    clearBurstTimers();
+    setMessages((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1].role === "assistant") {
+        return prev.slice(0, -1);
+      }
+      return prev;
+    });
+    const sid = Date.now();
+    activeStreamIdRef.current = sid;
+    streamingMsgIdRef.current = null;
+    voiceCursorRef.current.reset();
+    setIsTyping(true);
+    try {
+      const res = await invokeBackend<ReplyPayload>("regenerate_last_reply", { streamId: sid });
+      const sbId = streamingMsgIdRef.current;
+      streamingMsgIdRef.current = null;
+      activeStreamIdRef.current = 0;
+      voiceCursorRef.current.reset();
+      setIsTyping(false);
+      applyReplyPayload(res, sbId);
+    } catch (err) {
+      const sbId = streamingMsgIdRef.current;
+      if (sbId) setMessages((prev) => prev.filter((m) => m.id !== sbId));
+      streamingMsgIdRef.current = null;
+      activeStreamIdRef.current = 0;
+      voiceCursorRef.current.reset();
+      setIsTyping(false);
+      toast.error("重新生成失败", { description: String(err) });
+    }
+  }, [isTyping, isFakeBlocked, applyReplyPayload, clearBurstTimers]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = inputText.trim();
     if (!text || isTyping || isFakeBlocked) return;
+    clearBurstTimers();
+    const quote = replyQuote;
+    setReplyQuote(null);
     maxDraftLenRef.current = 0;
     draftHadTabooRef.current = false;
     setLiveTaboo(false);
     setInputText("");
-    pushMessage("user", text, mood);
+    pushMessage("user", text, mood, { quote: quote || undefined });
     setIsTyping(true);
 
     if (!isTauri) {
@@ -1271,33 +1561,32 @@ export const App: React.FC = () => {
       return;
     }
 
+    const sid = Date.now();
+    activeStreamIdRef.current = sid;
+    streamingMsgIdRef.current = null;
+    voiceCursorRef.current.reset();
     try {
-      const res = await invokeBackend<ReplyPayload>("send_message", { text });
+      const res = await invokeBackend<ReplyPayload>("send_message", {
+        text,
+        quote: quote || null,
+        streamId: sid,
+      });
+      const sbId = streamingMsgIdRef.current;
+      streamingMsgIdRef.current = null;
+      activeStreamIdRef.current = 0;
+      voiceCursorRef.current.reset();
       setIsTyping(false);
-      applyReplyPayload(res);
+      applyReplyPayload(res, sbId);
       if (miniMode) pushBubble(res.reply);
     } catch (err) {
+      const sbId = streamingMsgIdRef.current;
+      if (sbId) setMessages((prev) => prev.filter((m) => m.id !== sbId));
+      streamingMsgIdRef.current = null;
+      activeStreamIdRef.current = 0;
+      voiceCursorRef.current.reset();
       setIsTyping(false);
-      toast.error("连接内置模型失败", { description: String(err) });
+      toast.error("连接模型失败", { description: String(err) });
     }
-  };
-
-  const handleExtendLock = async () => {
-    if (!isTauri) {
-      toast("冷静承诺锁已续签 7 天");
-      return;
-    }
-    const res = await invokeBackend<ReplyPayload>("extend_lock", { hours: 168 });
-    applyReplyPayload(res);
-    toast.success("已续签 7 天防冲动冷静承诺锁");
-  };
-
-  const handleCalmShelter = async () => {
-    if (!isTauri) {
-      toast("六本豆已进入 24 小时安静躲藏态");
-      return;
-    }
-    await invokeBackend("enter_calm_shelter", { hours: 24 });
   };
 
   const handleHide = async () => {
@@ -1420,6 +1709,44 @@ export const App: React.FC = () => {
       // ignore
     }
   }, []);
+
+  const handleBorrowEyeGlance = async () => {
+    if (glancing || isTyping || isFakeBlocked) return;
+    const ask = inputText.trim();
+    if (ask) {
+      setInputText("");
+      maxDraftLenRef.current = 0;
+      draftHadTabooRef.current = false;
+      setLiveTaboo(false);
+    }
+    if (!isTauri) {
+      pushMessage("user", "（借他看了一眼当前窗口）", mood);
+      pushMessage(
+        "assistant",
+        "（扒着屏幕边眯起眼打量）深色界面密密麻麻一排字……盯这么久眼睛不酸吗？歇两分钟看我。",
+        "tsundere",
+        { innerOs: "肯主动分我一半屏幕视线，心情突然变好了。", bpmAtTime: 104 }
+      );
+      return;
+    }
+    setGlancing(true);
+    setIsTyping(true);
+    try {
+      const res = await invokeBackend<ReplyPayload>("borrow_eye_glance", {
+        prompt: ask || null,
+      });
+      setIsTyping(false);
+      pushMessage("user", ask ? `（借他看了一眼屏幕：${ask}）` : "（借他看了一眼当前窗口）", mood);
+      applyReplyPayload(res);
+      pushBubble(res.reply);
+      soundRef.current?.playPetPurr();
+    } catch (err) {
+      setIsTyping(false);
+      toast.error("借眼扫视失败", { description: String(err) });
+    } finally {
+      setGlancing(false);
+    }
+  };
 
   const handleToggleRoamer = async () => {
     const next = !roamerEnabled;
@@ -1574,15 +1901,39 @@ export const App: React.FC = () => {
     toast(enabled ? "已开启好友串门明信片接收" : "已关闭好友串门");
   };
 
-  const handleSendPostcard = async (toCode: string, message: string) => {
+  const handleSendPostcard = async (
+    toCode: string,
+    message: string,
+    cardKind?: string,
+    stamp?: string
+  ) => {
     if (!isTauri) return;
     try {
-      await invokeBackend("send_friend_postcard", { toCode, message });
+      await invokeBackend("send_friend_postcard", {
+        toCode,
+        message,
+        cardKind: cardKind ?? null,
+        stamp: stamp ?? null,
+      });
       toast.success("调皮明信片已寄出！");
     } catch (err) {
       toast.error(String(err));
     }
   };
+
+  const openWeeklyReport = useCallback(async () => {
+    setWeeklyOpen(true);
+    if (!isTauri) return;
+    setWeeklyLoading(true);
+    try {
+      const data = await invokeBackend<WeeklyReportData>("get_weekly_report");
+      setWeeklyReport(data);
+    } catch (err) {
+      toast.error("读取周报失败", { description: String(err) });
+    } finally {
+      setWeeklyLoading(false);
+    }
+  }, []);
 
   const handleDemoFriendVisit = async () => {
     if (!isTauri) return;
@@ -1614,51 +1965,19 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const handleTriggerPrank = useCallback(async (kind: string) => {
-    if (!isTauri) return;
-    try {
-      await invokeBackend("trigger_prank_now", { kind });
-    } catch (err) {
-      toast.error(`触发失败：${String(err)}`);
-    }
-  }, []);
+  const handleOpenStudio = useCallback(
+    async (tab: "companion" | "memories" | "brain" | "diag" = "companion") => {
+      if (!isTauri) return;
+      try {
+        await invokeBackend("open_studio_window", { tab });
+      } catch (err) {
+        toast.error(`打开控制中心失败：${String(err)}`);
+      }
+    },
+    []
+  );
 
-  // v0.9.0 桌面设置与魔法拖入（图片->拍立得、文本->4B 朗读/吐槽、音频->打开声色舞台、其他->咬不动）
-  const updateDesktop = async (patch: {
-    prankLevel?: PrankLevel;
-    accentSyncEnabled?: boolean;
-    snapEnabled?: boolean;
-  }) => {
-    setDesktopSettings((prev) => ({
-      ...prev,
-      prank_level: patch.prankLevel ?? prev.prank_level,
-      accent_sync_enabled: patch.accentSyncEnabled ?? prev.accent_sync_enabled,
-      snap_enabled: patch.snapEnabled ?? prev.snap_enabled,
-    }));
-    if (!isTauri) return;
-    try {
-      const next = await invokeBackend<DesktopSettings>("update_desktop_settings", patch);
-      setDesktopSettings(next);
-    } catch (e) {
-      toast.error(String(e));
-    }
-  };
-
-  const toggleIsland = async () => {
-    const next = !desktopSettings.island_enabled;
-    if (!isTauri) {
-      setDesktopSettings((p) => ({ ...p, island_enabled: next }));
-      return;
-    }
-    try {
-      const on = await invokeBackend<boolean>("set_dynamic_island", { enabled: next });
-      setDesktopSettings((p) => ({ ...p, island_enabled: on }));
-      toast(on ? "顶部灵动岛已就位（全屏自动隐身）" : "已关闭顶部灵动岛并释放内存");
-    } catch (e) {
-      toast.error(String(e));
-    }
-  };
-
+  // v0.9.0 桌面壁纸与魔法拖入（图片->拍立得、文本->帮读、音频->声色舞台、其他->咬不动）
   const toggleRoomWallpaper = async () => {
     const next = !desktopSettings.room_wallpaper_enabled;
     if (!isTauri) {
@@ -1824,6 +2143,7 @@ export const App: React.FC = () => {
       <div className="flip-scene h-full w-full">
         <div className={cn("flip-card", !miniMode && viewFace === "room" && "is-flipped")}>
       <div
+        data-face-inactive={!miniMode && viewFace === "room"}
         className={cn(
           "companion-shell flip-face flex h-full w-full flex-col overflow-hidden rounded-[22px] text-zinc-100 transition-colors duration-500",
           !miniMode && viewFace === "room" && "pointer-events-none",
@@ -1935,6 +2255,26 @@ export const App: React.FC = () => {
                 )}
               </MagneticButton>
             )}
+            {!miniMode && (
+              <MagneticButton
+                className="h-7 px-2"
+                active={glancing}
+                disabled={glancing || isTyping || isFakeBlocked}
+                title="借他看一眼当前窗口（416px 按需微缩采样 · 零后台偷拍 · 零多轮上下文膨胀）"
+                onClick={() => void handleBorrowEyeGlance()}
+              >
+                <Eye className={cn("h-3.5 w-3.5", glancing ? "animate-pulse text-sky-300" : "text-sky-200/90")} />
+              </MagneticButton>
+            )}
+            {!miniMode && (
+              <MagneticButton
+                className="h-7 px-2"
+                title="定格拍立得纪念卡（暗房显影 · 纯本地保存）"
+                onClick={() => handleCapturePolaroid()}
+              >
+                <Camera className="h-3.5 w-3.5 text-amber-200/90" />
+              </MagneticButton>
+            )}
             <MagneticButton
               className="h-7 px-2"
               active={roamerEnabled}
@@ -1943,14 +2283,36 @@ export const App: React.FC = () => {
             >
               <Footprints className={cn("h-3.5 w-3.5", roamerEnabled && "text-rose-300")} />
             </MagneticButton>
+            {!miniMode && (
+              <MagneticButton
+                className="h-7 px-2"
+                active={drawer === "toys"}
+                title="整活道具箱（苹果酒 / 酸柠檬 / 退烧贴 / 罚站 / 10秒对视 / 换秘密 / 陪我忙）"
+                onClick={() => setDrawer((d) => (d === "toys" ? "none" : "toys"))}
+              >
+                <Gift className={cn("h-3.5 w-3.5", drawer === "toys" && "text-rose-300")} />
+              </MagneticButton>
+            )}
             <MagneticButton
               className="h-7 px-2"
               active={drawer === "hormones"}
-              title="心率仪表 / 快捷工具 / 检查更新"
+              title="心率仪表 / 快捷直达"
               onClick={() => setDrawer((d) => (d === "hormones" ? "none" : "hormones"))}
             >
               <Activity className="h-3.5 w-3.5" />
             </MagneticButton>
+            {!miniMode && (
+              <MagneticButton
+                className="h-7 px-2"
+                title="控制中心 · 记忆档案馆 · 多脑切换 · 诊断备份"
+                onClick={() => {
+                  setDrawer("none");
+                  void handleOpenStudio("companion");
+                }}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </MagneticButton>
+            )}
             <motion.div
               animate={{ x: dodgeOffset.x, y: dodgeOffset.y }}
               transition={{ type: "spring", stiffness: 460, damping: 22 }}
@@ -2068,8 +2430,8 @@ export const App: React.FC = () => {
           <motion.div
             animate={
               activeBuff === "cornered"
-                ? { scale: 0.68, x: 86, scaleX: -0.68 }
-                : { scale: 1, x: 0, scaleX: 1 }
+                ? { scale: 0.68, x: 86 }
+                : { scale: 1, x: 0 }
             }
             transition={{ type: "spring", stiffness: 180, damping: 18 }}
             className="relative"
@@ -2101,370 +2463,30 @@ export const App: React.FC = () => {
         {!miniMode && (
           <AnimatePresence mode="wait">
             {drawer === "hormones" && (
-              <motion.div
-                key="hormones-drawer"
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="relative z-20 overflow-hidden px-3 pb-2"
-              >
-                <SpotlightCard className="p-3">
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                    {hormoneBars.map((bar) => (
-                      <div key={bar.label} className="space-y-1">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className="text-zinc-400">{bar.label}</span>
-                          <span className="tabular-nums font-medium text-zinc-200">
-                            {Math.round(bar.value)}
-                          </span>
-                        </div>
-                        <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
-                          <motion.div
-                            className={cn("h-full rounded-full bg-gradient-to-r", bar.color)}
-                            animate={{ width: `${Math.min(100, Math.max(0, bar.value))}%` }}
-                            transition={{ type: "spring", stiffness: 180, damping: 24 }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-2 space-y-1">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="text-amber-200/90">
-                        信任底座（已完成 {repairCount} 次勾小指修复）
-                      </span>
-                      <span className="tabular-nums font-medium text-amber-100">
-                        {Math.round(trustBase)} / 100
-                      </span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
-                      <motion.div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-300 via-rose-300 to-amber-100"
-                        animate={{ width: `${Math.min(100, Math.max(0, trustBase))}%` }}
-                        transition={{ type: "spring", stiffness: 160, damping: 24 }}
-                      />
-                    </div>
-                  </div>
-                  {/* 第四面墙控制条：桌面偷看 & 便签 + 剪贴板吃醋 + 立即预览 */}
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2 text-[10px]">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        onClick={() => {
-                          const next = !fourthWallEnabled;
-                          setFourthWallEnabled(next);
-                          if (isTauri) {
-                            void invokeBackend("set_fourth_wall", { enabled: next });
-                          }
-                          toast(next ? "已开启桌面边缘偷看 & 离座便签" : "已暂停桌面边缘偷看 & 便签");
-                        }}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition cursor-pointer",
-                          fourthWallEnabled
-                            ? "border-rose-400/40 bg-rose-500/15 text-rose-100"
-                            : "border-white/10 bg-white/[0.03] text-zinc-400"
-                        )}
-                      >
-                        <span className={cn("h-1.5 w-1.5 rounded-full", fourthWallEnabled ? "bg-rose-400" : "bg-zinc-500")} />
-                        <span>偷看&amp;便签:{fourthWallEnabled ? "开" : "关"}</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          const next = !clipboardPeekEnabled;
-                          setClipboardPeekEnabled(next);
-                          if (isTauri) {
-                            void invokeBackend("set_clipboard_peek", { enabled: next });
-                          }
-                          toast(next ? "已开启剪贴板吃醋吐槽（自动跳过密码/链接）" : "已关闭剪贴板吐槽");
-                        }}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition cursor-pointer",
-                          clipboardPeekEnabled
-                            ? "border-rose-400/40 bg-rose-500/15 text-rose-100"
-                            : "border-white/10 bg-white/[0.03] text-zinc-400"
-                        )}
-                        title="仅在内存识别 2~48 字中文短句，自动跳过密码、卡号、链接和代码，绝不存库上传"
-                      >
-                        <span className={cn("h-1.5 w-1.5 rounded-full", clipboardPeekEnabled ? "bg-rose-400" : "bg-zinc-500")} />
-                        <span>剪贴板吃醋:{clipboardPeekEnabled ? "开" : "关"}</span>
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => isTauri && void invokeBackend("trigger_peek_now")}
-                        className="inline-flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-zinc-300 transition hover:border-rose-400/35 hover:text-rose-100 cursor-pointer"
-                        title="立刻让六本豆从屏幕右侧边缘探头看看"
-                      >
-                        <Eye className="h-2.5 w-2.5" />
-                        偷看
-                      </button>
-                      <button
-                        onClick={() => isTauri && void invokeBackend("trigger_note_now")}
-                        className="inline-flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-zinc-300 transition hover:border-amber-300/35 hover:text-amber-100 cursor-pointer"
-                        title="立刻在桌面右上角贴一张手写便签"
-                      >
-                        <StickyNote className="h-2.5 w-2.5" />
-                        便签
-                      </button>
-                    </div>
-                  </div>
-                  {/* 快捷守护与模式收纳栏（原顶栏按钮减法整合） */}
-                  <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-white/[0.06] pt-2 text-[9.5px]">
-                    <button
-                      onClick={() => void handleExtendLock()}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-zinc-300 hover:border-amber-300/35 hover:text-amber-100"
-                    >
-                      <Lock className="h-2.5 w-2.5" />
-                      续签7天锁
-                    </button>
-                    <button
-                      onClick={() => void handleCalmShelter()}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-zinc-300 hover:border-indigo-300/35 hover:text-indigo-100"
-                    >
-                      <MoonStar className="h-2.5 w-2.5" />
-                      静静24h
-                    </button>
-                    <button
-                      onClick={() => {
-                        setViewFace("chat");
-                        void toggleMiniMode();
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-zinc-300 hover:border-rose-300/35 hover:text-rose-100"
-                    >
-                      <Ghost className="h-2.5 w-2.5" />
-                      纯桌宠
-                    </button>
-                    <button
-                      onClick={() => {
-                        setDrawer("none");
-                        void refreshRoomSummary();
-                        setViewFace("room");
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-amber-300/25 bg-amber-300/10 px-1.5 py-0.5 text-amber-100 hover:bg-amber-300/20"
-                    >
-                      <Home className="h-2.5 w-2.5" />
-                      进他房间
-                    </button>
-                    <button
-                      onClick={() => void handleOpenStage()}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-rose-300/30 bg-rose-500/12 px-1.5 py-0.5 text-rose-100 hover:bg-rose-500/25"
-                    >
-                      <Music2 className="h-2.5 w-2.5" />
-                      声色舞台
-                    </button>
-                  </div>
-                  {/* v0.8.0 省电休眠 & 开机自启动控制 */}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-white/[0.06] pt-1.5 text-[9.5px]">
-                    <button
-                      onClick={() => {
-                        const next = !autoSleepLlm;
-                        setAutoSleepLlm(next);
-                        if (isTauri) void invokeBackend("set_auto_sleep_llm", { enabled: next });
-                        toast(next ? "已开启 10 分钟不聊天自动休眠 4B 模型（打字即醒）" : "已关闭自动休眠");
-                      }}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5",
-                        autoSleepLlm
-                          ? "border-violet-400/45 bg-violet-500/20 text-violet-100"
-                          : "border-white/10 text-zinc-400"
-                      )}
-                      title="闲置 10 分钟卸载 4B 模型释放约 3GB 显存/内存，发消息自动唤醒"
-                    >
-                      省电休眠:{autoSleepLlm ? "开" : "关"}
-                    </button>
-                    {(engine.state === "ready" || engine.state === "sleeping") && (
-                      <button
-                        onClick={() => {
-                          if (!isTauri) return;
-                          if (engine.state === "ready") {
-                            void invokeBackend("sleep_llm_now").then(() => toast("已让 4B 模型小睡释放显存"));
-                          } else {
-                            toast("正在唤醒 4B 模型…");
-                            void invokeBackend("wake_llm_now");
-                          }
-                        }}
-                        className="cursor-pointer rounded-md border border-white/10 px-1.5 py-0.5 text-violet-200 hover:bg-violet-500/20"
-                      >
-                        {engine.state === "ready" ? "立刻小睡" : "立刻唤醒"}
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        const next = { enabled: !autostart.enabled, silent: autostart.silent };
-                        setAutostart(next);
-                        if (isTauri) {
-                          void invokeBackend("set_autostart", next)
-                            .then(() => toast(next.enabled ? "已开启 Windows 开机自启动" : "已关闭开机自启动"))
-                            .catch((e) => toast.error(String(e)));
-                        }
-                      }}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5",
-                        autostart.enabled
-                          ? "border-emerald-400/45 bg-emerald-500/20 text-emerald-100"
-                          : "border-white/10 text-zinc-400"
-                      )}
-                    >
-                      开机自启:{autostart.enabled ? "开" : "关"}
-                    </button>
-                    {autostart.enabled && (
-                      <button
-                        onClick={() => {
-                          const next = { enabled: true, silent: !autostart.silent };
-                          setAutostart(next);
-                          if (isTauri) {
-                            void invokeBackend("set_autostart", next).then(() =>
-                              toast(next.silent ? "开机将静默收进系统托盘" : "开机将直接弹出主窗口")
-                            );
-                          }
-                        }}
-                        className="cursor-pointer rounded-md border border-white/10 px-1.5 py-0.5 text-emerald-200 hover:bg-emerald-500/15"
-                      >
-                        {autostart.silent ? "静默托盘" : "直接弹出"}
-                      </button>
-                    )}
-                  </div>
-                  {/* v0.9.0 桌面大捣蛋 · 全域共生 */}
-                  <div className="mt-2 space-y-1.5 border-t border-white/[0.06] pt-2 text-[10px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-zinc-400">恶作剧强度</span>
-                      <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/25 p-0.5">
-                        {(
-                          [
-                            ["off", "关"],
-                            ["gentle", "温柔"],
-                            ["tsundere", "嘴硬"],
-                            ["chaos", "放飞"],
-                          ] as Array<[PrankLevel, string]>
-                        ).map(([lvl, label]) => (
-                          <button
-                            key={lvl}
-                            onClick={() => void updateDesktop({ prankLevel: lvl })}
-                            className={cn(
-                              "cursor-pointer rounded-full px-2 py-0.5 text-[9.5px] transition",
-                              desktopSettings.prank_level === lvl
-                                ? lvl === "chaos"
-                                  ? "bg-rose-500/85 font-semibold text-white"
-                                  : "bg-amber-400/25 font-semibold text-amber-100"
-                                : "text-zinc-400 hover:text-zinc-100"
-                            )}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        onClick={() => void toggleIsland()}
-                        className={cn(
-                          "cursor-pointer rounded-full border px-2 py-0.5",
-                          desktopSettings.island_enabled
-                            ? "border-amber-300/50 bg-amber-400/20 text-amber-100"
-                            : "border-white/10 text-zinc-400"
-                        )}
-                      >
-                        灵动岛:{desktopSettings.island_enabled ? "开" : "关"}
-                      </button>
-                      <button
-                        onClick={() => void toggleRoomWallpaper()}
-                        className={cn(
-                          "cursor-pointer rounded-full border px-2 py-0.5",
-                          desktopSettings.room_wallpaper_enabled
-                            ? "border-rose-400/50 bg-rose-500/20 text-rose-100"
-                            : "border-white/10 text-zinc-400"
-                        )}
-                      >
-                        阁楼壁纸:{desktopSettings.room_wallpaper_enabled ? "开" : "关"}
-                      </button>
-                      <button
-                        onClick={() =>
-                          void updateDesktop({
-                            accentSyncEnabled: !desktopSettings.accent_sync_enabled,
-                          })
-                        }
-                        className={cn(
-                          "cursor-pointer rounded-full border px-2 py-0.5",
-                          desktopSettings.accent_sync_enabled
-                            ? "border-cyan-400/45 bg-cyan-500/20 text-cyan-100"
-                            : "border-white/10 text-zinc-400"
-                        )}
-                      >
-                        系统主题色:{desktopSettings.accent_sync_enabled ? "开" : "关"}
-                      </button>
-                      <button
-                        onClick={() =>
-                          void updateDesktop({ snapEnabled: !desktopSettings.snap_enabled })
-                        }
-                        className={cn(
-                          "cursor-pointer rounded-full border px-2 py-0.5",
-                          desktopSettings.snap_enabled
-                            ? "border-white/25 bg-white/10 text-zinc-100"
-                            : "border-white/10 text-zinc-500"
-                        )}
-                      >
-                        磁吸:{desktopSettings.snap_enabled ? "开" : "关"}
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        onClick={() => isTauri && void invokeBackend("trigger_roamer_runaway")}
-                        className="cursor-pointer rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] text-rose-200 hover:bg-rose-500/20"
-                      >
-                        试演离家出走
-                      </button>
-                      <button
-                        onClick={() => void handleTriggerPrank("fake_alert")}
-                        className="cursor-pointer rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] text-amber-200 hover:bg-amber-500/20"
-                      >
-                        试演假弹窗
-                      </button>
-                      <button
-                        onClick={() => isTauri && void invokeBackend("throw_roamer_yarn")}
-                        className="cursor-pointer rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] text-pink-200 hover:bg-pink-500/20"
-                      >
-                        丢毛线球
-                      </button>
-                      <button
-                        onClick={() => void handleTriggerPrank("fog_wipe")}
-                        className="cursor-pointer rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] text-sky-200 hover:bg-sky-500/20"
-                      >
-                        哈雾糊屏
-                      </button>
-                      <button
-                        onClick={() => void handleTriggerPrank("paw_stamp")}
-                        className="cursor-pointer rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] text-rose-300 hover:bg-rose-500/20"
-                      >
-                        肉垫盖章
-                      </button>
-                      {desktopSettings.prank_level === "chaos" && (
-                        <button
-                          onClick={() => isTauri && void invokeBackend("trigger_cursor_tug")}
-                          className="cursor-pointer rounded-md border border-rose-400/35 bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] text-rose-100 hover:bg-rose-500/30"
-                        >
-                          轻拽指针
-                        </button>
-                      )}
-                    </div>
-                    <div className="text-[9px] text-zinc-500">
-                      Ctrl+Shift+D 唤醒 · Ctrl+Shift+H 老板键 · 可拖入图片/文本/音频
-                    </div>
-                  </div>
-                  <div className="mt-2 flex items-center justify-between border-t border-white/[0.06] pt-2 text-[10px] text-zinc-400">
-                    <span>
-                      v{appVersion} · {engine.backend.toUpperCase()} · 已支持主动推送
-                    </span>
-                    <button
-                      disabled={checkingUpdate}
-                      onClick={() => void handleManualCheckUpdate()}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-0.5 text-rose-200 transition hover:bg-white/10 disabled:opacity-50 cursor-pointer"
-                    >
-                      <RefreshCw className={cn("h-2.5 w-2.5", checkingUpdate && "animate-spin")} />
-                      {checkingUpdate ? "检查中" : "检查更新"}
-                    </button>
-                  </div>
-                </SpotlightCard>
-              </motion.div>
+              <HormonePopover
+                hormoneBars={hormoneBars}
+                trustBase={trustBase}
+                repairCount={repairCount}
+                appVersion={appVersion}
+                brainLabel={brainLabel}
+                engineBackend={engine.backend}
+                checkingUpdate={checkingUpdate}
+                onEnterRoom={() => {
+                  setDrawer("none");
+                  void refreshRoomSummary();
+                  setViewFace("room");
+                }}
+                onOpenStage={() => void handleOpenStage()}
+                onOpenStudio={(t) => {
+                  setDrawer("none");
+                  void handleOpenStudio(t);
+                }}
+                onToggleMini={() => {
+                  setViewFace("chat");
+                  void toggleMiniMode();
+                }}
+                onCheckUpdate={() => void handleManualCheckUpdate()}
+              />
             )}
             {drawer === "toys" && (
               <motion.div
@@ -2524,6 +2546,66 @@ export const App: React.FC = () => {
                         fn: () => {
                           setDrawer("none");
                           setCoPresenceOpen(true);
+                        },
+                      },
+                      {
+                        id: "hideseek",
+                        emoji: "🫣",
+                        name: "捉迷藏",
+                        desc: "掀窗抓他",
+                        fn: () => {
+                          setDrawer("none");
+                          if (!isTauri) {
+                            toast("桌面巡逻模式下可发起掀窗捉迷藏");
+                            return;
+                          }
+                          void invokeBackend<string>("start_hide_and_seek")
+                            .then((msg) => toast(msg || "他躲到窗口后面去了，快找出来！"))
+                            .catch((e) => toast.error(String(e)));
+                        },
+                      },
+                      {
+                        id: "ribbon",
+                        emoji: "🎀",
+                        name: "绯红丝带",
+                        desc: "牵住屏幕",
+                        fn: () => {
+                          setDrawer("none");
+                          if (!isTauri) {
+                            toast("仅 Windows 桌面端支持纯 Win32 丝带覆盖层");
+                            return;
+                          }
+                          void invokeBackend<string>("trigger_layered_fx", {
+                            kind: "ribbon_tether",
+                            durationMs: 8000,
+                          }).catch((e) => toast.error(String(e)));
+                        },
+                      },
+                      {
+                        id: "ball",
+                        emoji: "🔴",
+                        name: "桌面弹珠",
+                        desc: "窗口反弹",
+                        fn: () => {
+                          setDrawer("none");
+                          if (!isTauri) {
+                            toast("仅 Windows 桌面端支持纯 Win32 弹珠覆盖层");
+                            return;
+                          }
+                          void invokeBackend<string>("trigger_layered_fx", {
+                            kind: "desktop_ball",
+                            durationMs: 9000,
+                          }).catch((e) => toast.error(String(e)));
+                        },
+                      },
+                      {
+                        id: "weekly",
+                        emoji: "📜",
+                        name: "罪证周报",
+                        desc: "偷记小本",
+                        fn: () => {
+                          setDrawer("none");
+                          void openWeeklyReport();
                         },
                       },
                     ].map((toy) => (
@@ -2615,18 +2697,23 @@ export const App: React.FC = () => {
               </div>
             )}
             <div className="lbd-scroll flex-1 space-y-2.5 overflow-y-auto px-3.5 py-2">
-              {messages.map((msg) => (
+              {messages.map((msg, idx) => (
                 <ChatBubble
                   key={msg.id}
                   msg={msg}
-                  currentBpm={heartRate}
-                  onInterceptSecret={(m) => void handleInterceptSecret(m)}
+                  currentBpm={msg.bpmAtTime ?? heartRate}
+                  isLastAssistant={
+                    msg.role === "assistant" && idx === messages.length - 1 && !isTyping
+                  }
+                  onInterceptSecret={handleInterceptSecret}
                   onRecallMissed={handleRecallMissed}
-                  onHeartbeatPulse={() => soundRef.current?.playYandereHeartbeat()}
+                  onHeartbeatPulse={handleHeartbeatPulse}
+                  onQuote={handleQuoteMsg}
+                  onRegenerate={handleRegenerate}
                 />
               ))}
 
-              {(isTyping || ghostTyping) && (
+              {((isTyping && !streamingMsgIdRef.current) || ghostTyping) && (
                 <motion.div
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -2668,6 +2755,19 @@ export const App: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleSend} className="relative z-20 p-3 pt-1.5">
+                {replyQuote && (
+                  <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-rose-300/25 bg-white/[0.05] px-2.5 py-1 text-[10px] text-zinc-300">
+                    <span className="truncate">引用：{replyQuote}</span>
+                    <button
+                      type="button"
+                      onClick={() => setReplyQuote(null)}
+                      className="shrink-0 cursor-pointer rounded p-0.5 text-zinc-400 hover:text-white"
+                      title="取消引用"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
                 {truthSerum > 0 && (
                   <div className="mb-1.5 flex items-center justify-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-300/12 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
                     <Sparkles className="h-3 w-3 animate-pulse" />
@@ -2695,14 +2795,25 @@ export const App: React.FC = () => {
                     autoComplete="off"
                     className="flex-1 bg-transparent text-[13px] text-white placeholder-zinc-500 outline-none"
                   />
-                  <MagneticButton
-                    type="submit"
-                    disabled={!inputText.trim() || isTyping}
-                    className="h-8 w-8 rounded-xl border-rose-400/40 bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow-[0_4px_14px_rgba(225,29,72,0.4)] hover:brightness-110"
-                    title="发送"
-                  >
-                    <SendHorizonal className="h-3.5 w-3.5" />
-                  </MagneticButton>
+                  {isTyping ? (
+                    <MagneticButton
+                      type="button"
+                      onClick={handleCancelStream}
+                      className="h-8 w-8 rounded-xl border-amber-300/50 bg-rose-700/85 text-amber-100 shadow-[0_4px_14px_rgba(225,29,72,0.45)] hover:bg-rose-600"
+                      title="停止生成"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                    </MagneticButton>
+                  ) : (
+                    <MagneticButton
+                      type="submit"
+                      disabled={!inputText.trim()}
+                      className="h-8 w-8 rounded-xl border-rose-400/40 bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow-[0_4px_14px_rgba(225,29,72,0.4)] hover:brightness-110"
+                      title="发送"
+                    >
+                      <SendHorizonal className="h-3.5 w-3.5" />
+                    </MagneticButton>
+                  )}
                 </div>
               </form>
             )}
@@ -2713,6 +2824,7 @@ export const App: React.FC = () => {
       {/* 背面：3D 翻转进入「他的秘密阁楼」 */}
       {!miniMode && (
         <div
+          data-face-inactive={viewFace !== "room"}
           className={cn(
             "flip-face flip-face-back",
             viewFace !== "room" && "pointer-events-none"
@@ -2787,6 +2899,14 @@ export const App: React.FC = () => {
         open={coPresenceOpen}
         onStart={(m, t) => void handleCoPresenceStart(m, t)}
         onFinish={(o) => void handleCoPresenceFinish(o)}
+      />
+      <PolaroidCaptureModal
+        open={polaroidCap.open}
+        dataUrl={polaroidCap.dataUrl}
+        caption={polaroidCap.caption}
+        mood={polaroidCap.mood}
+        onClose={() => setPolaroidCap((prev) => ({ ...prev, open: false }))}
+        onRetake={() => handleCapturePolaroid(polaroidCap.caption)}
       />
       {/* 峰终定律：0.85s 温柔留白收尾尾韵条（点击可立刻收起） */}
       <AnimatePresence>
@@ -2893,8 +3013,24 @@ export const App: React.FC = () => {
         onSendPostcard={handleSendPostcard}
         onDemoFriendVisit={handleDemoFriendVisit}
         onMarkPostcardsSeen={() => {
+          setRoomSummary((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  unread_postcards: 0,
+                  total_unread: Math.max(0, prev.total_unread - prev.unread_postcards),
+                }
+              : prev
+          );
           if (isTauri) void invokeBackend("mark_postcards_seen");
         }}
+      />
+      <WeeklyReportModal
+        open={weeklyOpen}
+        report={weeklyReport}
+        loading={weeklyLoading}
+        onClose={() => setWeeklyOpen(false)}
+        onRefresh={() => void openWeeklyReport()}
       />
     </div>
   );

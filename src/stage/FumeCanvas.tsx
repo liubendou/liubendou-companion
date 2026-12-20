@@ -251,18 +251,30 @@ export const FumeCanvas: React.FC<FumeCanvasProps> = ({
         const lift = isAct ? -Math.sin(gp * Math.PI) * (5 + energy * 5) : 0;
         ctx.translate(gx, lift);
         if (isAct) {
-          ctx.fillStyle = palette.accent;
-          if (q.blur) {
-            ctx.shadowColor = palette.accent;
-            ctx.shadowBlur = 18 + energy * 10;
-          }
           ctx.globalAlpha = enterEase;
-        } else if (sung) {
-          ctx.fillStyle = palette.ink;
           if (q.blur) {
-            ctx.shadowColor = "rgba(246, 238, 216, 0.35)";
-            ctx.shadowBlur = 8;
+            // 双层半透明柔光描边替代高开销 shadowBlur，稳 60fps
+            ctx.save();
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = palette.accent;
+            ctx.globalAlpha = (0.14 + energy * 0.1) * enterEase;
+            ctx.lineWidth = 10 + energy * 6;
+            ctx.strokeText(g.text, 0, 0);
+            ctx.globalAlpha = (0.28 + energy * 0.14) * enterEase;
+            ctx.lineWidth = 3.5;
+            ctx.strokeText(g.text, 0, 0);
+            ctx.restore();
           }
+          ctx.fillStyle = palette.accent;
+        } else if (sung) {
+          if (q.blur) {
+            ctx.save();
+            ctx.fillStyle = "rgba(246, 238, 216, 0.22)";
+            ctx.globalAlpha = 0.5 * enterEase;
+            ctx.fillText(g.text, 0, 1.2);
+            ctx.restore();
+          }
+          ctx.fillStyle = palette.ink;
           ctx.globalAlpha = 0.96 * enterEase;
         } else {
           ctx.fillStyle = palette.accent;

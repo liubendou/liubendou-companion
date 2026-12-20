@@ -19,16 +19,29 @@ import type { FriendPostcard, SyncStatus } from "../lib/v7Types";
 interface SyncPagerModalProps {
   open: boolean;
   status: SyncStatus | null;
-  postcards: FriendPostcard[];
+  postcards: Array<FriendPostcard & { card_kind?: string; stamp?: string }>;
   onClose: () => void;
   onPair: (passphrase: string) => Promise<void>;
   onUnpair: () => Promise<void>;
   onSyncNow: () => Promise<void>;
   onToggleFriendVisit: (enabled: boolean) => Promise<void>;
-  onSendPostcard: (toCode: string, message: string) => Promise<void>;
+  onSendPostcard: (toCode: string, message: string, cardKind?: string, stamp?: string) => Promise<void>;
   onDemoFriendVisit: () => Promise<void>;
   onMarkPostcardsSeen: () => void;
 }
+
+const CARD_KIND_OPTIONS = [
+  { id: "note", label: "小纸条" },
+  { id: "snack_bomb", label: "零食炸弹" },
+  { id: "jealous_stamp", label: "吃醋警告章" },
+  { id: "night_owl_badge", label: "熬夜狱友章" },
+] as const;
+
+const CARD_KIND_LABELS: Record<string, string> = {
+  snack_bomb: "零食炸弹",
+  jealous_stamp: "吃醋警告章",
+  night_owl_badge: "熬夜狱友章",
+};
 
 export const SyncPagerModal: React.FC<SyncPagerModalProps> = ({
   open,
@@ -49,6 +62,8 @@ export const SyncPagerModal: React.FC<SyncPagerModalProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [toCode, setToCode] = useState("");
   const [cardMsg, setCardMsg] = useState("");
+  const [cardKind, setCardKind] = useState<string>("note");
+  const [cardStamp, setCardStamp] = useState<string>("");
 
   const copy = (text: string, label: string) => {
     void navigator.clipboard?.writeText(text);
@@ -82,8 +97,14 @@ export const SyncPagerModal: React.FC<SyncPagerModalProps> = ({
     if (!toCode.trim() || !cardMsg.trim() || busy) return;
     setBusy(true);
     try {
-      await onSendPostcard(toCode.trim(), cardMsg.trim());
+      await onSendPostcard(
+        toCode.trim(),
+        cardMsg.trim(),
+        cardKind !== "note" ? cardKind : undefined,
+        cardStamp.trim() || undefined
+      );
       setCardMsg("");
+      setCardStamp("");
     } finally {
       setBusy(false);
     }
@@ -304,6 +325,29 @@ export const SyncPagerModal: React.FC<SyncPagerModalProps> = ({
                     placeholder="写一句调皮的打招呼（对方六本豆会吃醋哦）"
                     className="w-full rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-rose-400/50"
                   />
+                  <div className="flex flex-wrap gap-1">
+                    {CARD_KIND_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setCardKind(opt.id)}
+                        className={`cursor-pointer rounded-full border px-2 py-0.5 text-[9.5px] transition ${
+                          cardKind === opt.id
+                            ? "border-rose-300/60 bg-rose-500/25 text-rose-50"
+                            : "border-white/10 bg-black/20 text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={cardStamp}
+                    onChange={(e) => setCardStamp(e.target.value)}
+                    maxLength={12}
+                    placeholder="可选火漆印章短词（最多 12 字）"
+                    className="w-full rounded-lg border border-white/10 bg-black/30 px-2.5 py-1 text-[10.5px] text-white outline-none focus:border-rose-400/50"
+                  />
                   <button
                     type="submit"
                     disabled={busy || toCode.trim().length !== 8 || !cardMsg.trim()}
@@ -325,7 +369,19 @@ export const SyncPagerModal: React.FC<SyncPagerModalProps> = ({
                       className="rounded-xl border border-white/8 bg-white/[0.03] p-2.5 text-[10.5px]"
                     >
                       <div className="flex items-center justify-between text-amber-200">
-                        <span className="font-medium">{p.from_name}</span>
+                        <span className="flex flex-wrap items-center gap-1 font-medium">
+                          <span>{p.from_name}</span>
+                          {p.card_kind && CARD_KIND_LABELS[p.card_kind] && (
+                            <span className="rounded bg-rose-500/25 px-1.5 py-0.2 text-[8.5px] text-rose-100">
+                              {CARD_KIND_LABELS[p.card_kind]}
+                            </span>
+                          )}
+                          {p.stamp && (
+                            <span className="rounded border border-amber-300/30 px-1 text-[8.5px] text-amber-100">
+                              {p.stamp}
+                            </span>
+                          )}
+                        </span>
                         <span className="text-[9px] text-zinc-500">{p.received_at}</span>
                       </div>
                       <p className="mt-1 text-zinc-200">{p.message}</p>

@@ -16,6 +16,7 @@ import {
 import type { MoodKey } from "../pet/types";
 import type { FriendPostcard, PolaroidItem, RoomSummary } from "../lib/v7Types";
 import type { VaultTab } from "./SecretVaultDrawer";
+import { LoftMiniGame } from "./LoftMiniGame";
 
 interface HisRoomViewProps {
   summary: RoomSummary | null;
@@ -95,6 +96,7 @@ export const HisRoomView: React.FC<HisRoomViewProps> = ({
   onDeletePolaroid,
 }) => {
   const [trayOpen, setTrayOpen] = useState(false);
+  const [miniGameOpen, setMiniGameOpen] = useState(false);
   const [hoverLabel, setHoverLabel] = useState<string | null>(null);
   const [roomLine, setRoomLine] = useState<string | null>(null);
   const [activePolaroid, setActivePolaroid] = useState<PolaroidItem | null>(null);
@@ -616,16 +618,53 @@ export const HisRoomView: React.FC<HisRoomViewProps> = ({
         </span>
       </button>
 
-      {/* === 交互热区 9：书桌右铜碟 → 整活道具托盘 === */}
-      <div className="absolute z-30" style={{ right: "6%", top: "68%" }}>
+      {/* === 交互热区 9：书桌右铜碟 → 整活道具托盘 & 30秒微游戏 === */}
+      <div className="absolute z-30 flex items-center gap-1" style={{ right: "6%", top: "68%" }}>
         <button
-          onClick={() => setTrayOpen((v) => !v)}
+          onClick={() => {
+            setTrayOpen(false);
+            setMiniGameOpen((v) => !v);
+          }}
+          onMouseEnter={() => setHoverLabel("桌角小游戏 · 会作弊的剪刀石头布 & 投喂小碗")}
+          onMouseLeave={() => setHoverLabel(null)}
+          className="cursor-pointer rounded-full border border-rose-300/45 bg-[#20121e]/82 px-2 py-1 text-[10px] text-rose-100 shadow-lg backdrop-blur-sm transition hover:scale-105 hover:border-rose-200"
+        >
+          ✊ 玩一把
+        </button>
+        <button
+          onClick={() => {
+            setMiniGameOpen(false);
+            setTrayOpen((v) => !v);
+          }}
           onMouseEnter={() => setHoverLabel("黄铜托盘 · 苹果酒 / 柠檬 / 退烧贴 / 罚站 / 对视")}
           onMouseLeave={() => setHoverLabel(null)}
           className="cursor-pointer rounded-full border border-amber-300/45 bg-[#20141c]/82 px-2.5 py-1 text-[10px] text-amber-100 shadow-lg backdrop-blur-sm transition hover:scale-105 hover:border-amber-200"
         >
           🍎 道具
         </button>
+        <AnimatePresence>
+          {miniGameOpen && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              className="absolute right-0 bottom-8 z-40"
+            >
+              <LoftMiniGame
+                mood={mood}
+                cortisol={cortisol}
+                stageOpen={stageOpen}
+                onClose={() => setMiniGameOpen(false)}
+                onFeedback={(line) => {
+                  setRoomLine(line);
+                  window.setTimeout(() => {
+                    setRoomLine((cur) => (cur === line ? null : cur));
+                  }, 3600);
+                }}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
         <AnimatePresence>
           {trayOpen && (
             <motion.div

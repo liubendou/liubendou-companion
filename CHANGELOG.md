@@ -2,6 +2,21 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.13.0] — 2026-12-20 (v0.10–v0.13 Parity: Studio, WASAPI Resonance, Layered FX, Pager 2.0 & Story Endings)
+
+### Added (v0.10–v0.13 Cumulative Sync, Sanitized OSS Build)
+- **Control Center (`StudioApp.tsx`, `studio_commands.rs`, `winmgr.rs`, `diag.rs`)**: unified studio console for brain switching (`brain.rs`: embedded 4B GGUF / local Ollama / LAN llama-server / cloud OpenAI-compatible), window orchestration, diagnostics, and hormone popover (`HormonePopover.tsx`).
+- **Memory v10 & FTS5 (`memory_v10.rs`)**: hybrid FTS5 full-text search, episodic recall, memory amber threads, and weekly relationship digest (`weekly_report.rs`, `WeeklyReportModal.tsx`).
+- **2.5D Pet Prebake & Paper FX (`prebake.rs`, `paperCanvas.ts`, `polaroidCard.ts`)**: prebaked 2.5D pet sprite layers, tactile polaroid capture modal (`PolaroidCaptureModal.tsx`), brass bell / fog-wipe interactions, and tighter `416px` vision screen-reading (`vision.rs`).
+- **Resonance & Physics (`audio_meter.rs`, `roamer.rs`)**: WASAPI loopback audio beat/energy meter, cliff-edge & hide-and-seek desktop roaming physics, and pupil-echo mood feedback.
+- **Voice Tether Pulse & Tight-Rect Win32 FX (`voiceSynth.ts`, `layered_fx.rs`)**: streaming procedural voice synthesis, tight-bounding-box Win32 layered red-thread / marble overlays.
+- **Pager 2.0, Heartbeat Rescue & Relay v0.13 (`sync.rs`, `public-web/pager/`, `server/liubendou_relay.py`)**: opt-in E2E SSE wakeup (`/events?ch=`), zero-token remote commands (`cmd` / `status_snap`), high-BPM heartbeat rescue alerts (`heartbeat`), friend postcard v2 (`card_kind` / `stamp`), and offline-safe defaults (`LIUBENDOU_*` env vars empty by default).
+- **Living Attic Mini-Game & 3-Act Story Endings (`LoftMiniGame.tsx`, `story_arc.rs`)**: interactive attic mini-game, soul axis tracking, and branching 3-act story arcs with endings.
+
+### Security & Open-Source Hygiene
+- All self-hosted relay and updater endpoints remain disabled (`""`) by default via compile-time `option_env!("LIUBENDOU_*")`; zero hardcoded private IPs, keys, or uninstall locks.
+- Updated `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `installer/liubendou-setup-official.nsi`, and `.env.example` to `0.13.0`.
+
 ## [0.9.1] — 2026-12-18 (Stability Hotfix & Complete Open-Source Parity)
 
 ### Added & Fixed

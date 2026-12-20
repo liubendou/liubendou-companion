@@ -1,8 +1,11 @@
 import {
   ACCESSORY_LIST,
+  PENDANT_LIST,
   drawAccessoryOverlay,
+  drawCollarPendant,
   getInterpolatedHeadAnchor,
   type AccessoryId,
+  type PendantId,
 } from "./accessories";
 import { PetSoundEngine } from "./soundFx";
 import type { HormoneSnapshot, MoodKey, PetHitArea, PetRenderer, PetVisualState } from "./types";
@@ -43,6 +46,21 @@ interface TennisBall {
   bounces: number;
   caught: boolean;
   holdTimer: number;
+}
+
+interface AudioRing {
+  radius: number;
+  alpha: number;
+  color: string;
+}
+
+interface FrostDroplet {
+  x: number;
+  y: number;
+  vy: number;
+  r: number;
+  alpha: number;
+  trail: number;
 }
 
 interface SkinManifest {
@@ -121,8 +139,44 @@ export class MaltesePetRenderer implements PetRenderer {
   private activeBuff: string | null = null;
   private isTyping = false;
   private accessory: AccessoryId = "none";
+  private pendant: PendantId = "none";
+  private coldWarLockOverride: number | null = null;
+  private cortisolOverride: number | null = null;
+  private beatAccent: string | null = null;
+  private frostEnabled = true;
   private stageW = 186;
   private stageH = 186;
+
+  // 2-DOF 阻尼摆物理状态（头饰 & 项圈垂坠挂件）
+  private accAngle = 0;
+  private accAngularVel = 0;
+  private pendantAngle = 0;
+  private pendantAngularVel = 0;
+  private prevOffsetVelX = 0;
+  private prevTiltDeg = 0;
+
+  // 全域音频节拍律动与脚底脉冲音环
+  private audioPeak = 0;
+  private audioBeatEnergy = 0;
+  private audioPulseAt = 0;
+  private audioRings: AudioRing[] = [];
+  private lateNightSpikeUntil = 0;
+
+  // 128×128 离屏薄霜擦拭与 ≤24 颗冷凝滑落水滴
+  private frostCanvas: HTMLCanvasElement | null = null;
+  private frostCtx: CanvasRenderingContext2D | null = null;
+  private frostAlpha = 0;
+  private frostBuildCooldown = 0;
+  private frostCoaxReduce = 0;
+  private frostDroplets: FrostDroplet[] = [];
+  private frostIsCold = false;
+  private lastWipeX = -1;
+  private lastWipeY = -1;
+  private lastWipeHoleX = 0;
+  private lastWipeHoleY = 0;
+  private lastWipeHoleAt = 0;
+  private lastBreathAt = 0;
+  private breathStampToggle = false;
 
   // 2.5D 视差、少年半幻化透明度与弹簧物理
   private gazeX = 0;
@@ -268,6 +322,21 @@ export class MaltesePetRenderer implements PetRenderer {
     if ("activeBuff" in state) {
       this.activeBuff = state.activeBuff ?? null;
     }
+    if ("pendant" in state && state.pendant) {
+      this.pendant = state.pendant;
+    }
+    if ("coldWarLock" in state) {
+      this.coldWarLockOverride = typeof state.coldWarLock === "number" ? state.coldWarLock : null;
+    }
+    if ("cortisol" in state) {
+      this.cortisolOverride = typeof state.cortisol === "number" ? state.cortisol : null;
+    }
+    if ("beatAccent" in state) {
+      this.beatAccent = state.beatAccent ?? null;
+    }
+    if ("frostEnabled" in state && typeof state.frostEnabled === "boolean") {
+      this.frostEnabled = state.frostEnabled;
+    }
 
     if (nextMood !== prevMood) {
       this.prevMood = prevMood;
@@ -313,6 +382,113 @@ export class MaltesePetRenderer implements PetRenderer {
     this.stageEl = null;
     this.canvas = null;
     this.ctx = null;
+    this.disposeFrostLayer();
+  }
+
+  private disposeFrostLayer(): void {
+    if (this.frostCanvas) {
+      this.frostCanvas.width = 0;
+      this.frostCanvas.height = 0;
+    }
+    this.frostCanvas = null;
+    this.frostCtx = null;
+    this.frostDroplets = [];
+    this.frostAlpha = 0;
+  }
+
+  setPendant(id: PendantId): void {
+    const valid = PENDANT_LIST.find((p) => p.id === id);
+    if (!valid) return;
+    this.pendant = id;
+    this.pendantAngularVel += (Math.random() > 0.5 ? 1 : -1) * 4.5;
+    if (id === "brass_bell") {
+      this.sound.playCollarBell(0.85, this.currentPan());
+    } else if (id !== "none") {
+      this.sound.playChimeHappy(this.currentPan());
+    }
+    this.spawnBurst("sparkle", 4);
+    this.showMiniToast(`挂上「${valid.name}」${valid.icon}`);
+  }
+
+  getPendant(): PendantId {
+    return this.pendant;
+  }
+
+  /** 全域踩点甩耳、尾巴微震与脚底双层扩散音环（零 shadowBlur） */
+  applyAudioPulse(peak: number, beat: boolean, event?: string, accent?: string): void {
+    const safePeak = Math.max(0, Math.min(1, peak));
+    const now = performance.now();
+    this.audioPeak = Math.max(this.audioPeak * 0.72, safePeak);
+    this.audioPulseAt = now;
+    if (accent) {
+      this.beatAccent = accent;
+    }
+
+    const ringColor = accent || this.beatAccent || (this.currentMood === "yandere" ? "#fb7185" : "#fbbf24");
+
+    if (event === "late_night_spike") {
+      this.lateNightSpikeUntil = now + 950;
+      this.earWave = Math.min(1.8, this.earWave + 1.45);
+      this.hopY = Math.min(this.hopY, -7.5);
+      this.triggerSquish(1.13, 0.88);
+      this.pendantAngularVel += (Math.random() > 0.5 ? 1 : -1) * 6.2;
+      this.accAngularVel += (Math.random() > 0.5 ? -1 : 1) * 4.2;
+      this.spawnAudioRings(ringColor, 2);
+      return;
+    }
+
+    if (event === "sudden_silence") {
+      this.earWave = Math.max(this.earWave, 0.52);
+      this.audioBeatEnergy = 0;
+      return;
+    }
+
+    if (beat || event === "beat_drop") {
+      if (this.currentMood === "sleepy") {
+        // 打盹时柔化为慢摇篮摆
+        this.audioBeatEnergy = Math.max(this.audioBeatEnergy, 0.22 + safePeak * 0.16);
+        this.pendantAngularVel += Math.sin(now * 0.002) * 0.65;
+      } else {
+        const kick = event === "beat_drop" ? 1.0 : 0.65 + safePeak * 0.35;
+        this.audioBeatEnergy = Math.max(this.audioBeatEnergy, kick);
+        this.earWave = Math.min(1.6, this.earWave + kick * 0.48);
+        this.pendantAngularVel += (this.offsetX >= 0 ? 1 : -1) * kick * 2.4;
+        this.accAngularVel += (this.offsetX >= 0 ? -1 : 1) * kick * 1.5;
+        this.spawnAudioRings(ringColor, event === "beat_drop" ? 2 : 1);
+      }
+    }
+  }
+
+  /** 截取当前 2.5D 活体帧快照供拍立得卡使用（零常驻额外内存） */
+  captureFrameCanvas(): HTMLCanvasElement {
+    const out = document.createElement("canvas");
+    const src = this.canvas;
+    if (src && src.width > 0 && src.height > 0) {
+      out.width = src.width;
+      out.height = src.height;
+      const octx = out.getContext("2d");
+      if (octx) {
+        octx.drawImage(src, 0, 0);
+      }
+    } else {
+      out.width = Math.max(186, this.stageW);
+      out.height = Math.max(186, this.stageH);
+    }
+    return out;
+  }
+
+  private spawnAudioRings(color: string, count: number): void {
+    const maxRings = 4;
+    for (let i = 0; i < count; i++) {
+      if (this.audioRings.length >= maxRings) {
+        this.audioRings.shift();
+      }
+      this.audioRings.push({
+        radius: 16 + i * 11,
+        alpha: i === 0 ? 0.62 : 0.42,
+        color,
+      });
+    }
   }
 
   setAccessory(id: AccessoryId): void {
@@ -471,8 +647,8 @@ export class MaltesePetRenderer implements PetRenderer {
     }
 
     if (this.coldWarEl) {
-      if (this.hormones.cold_war_lock > 0) {
-        this.coldWarEl.textContent = `❄️ 冷战锁 ×${this.hormones.cold_war_lock}`;
+      if (this.effectiveColdWarLock() > 0) {
+        this.coldWarEl.textContent = `❄️ 冷战锁 ×${this.effectiveColdWarLock()}`;
         this.coldWarEl.classList.remove("hidden");
       } else {
         this.coldWarEl.classList.add("hidden");
@@ -521,6 +697,8 @@ export class MaltesePetRenderer implements PetRenderer {
       this.pointerInside = false;
       this.targetGazeX = 0;
       this.targetGazeY = 0;
+      this.lastWipeX = -1;
+      this.lastWipeY = -1;
       this.resetRubState();
     });
 
@@ -528,6 +706,9 @@ export class MaltesePetRenderer implements PetRenderer {
     this.stageEl.addEventListener("mousemove", (e) => {
       const lx = this.localX(e.clientX);
       const ly = this.localY(e.clientY);
+      if (this.frostAlpha > 0.08 && this.frostCtx) {
+        this.wipeFrostAt(lx, ly);
+      }
       const hit = this.classifyHitPart(lx, ly);
       if (this.stageEl) {
         this.stageEl.style.cursor = this.pointerDown
@@ -567,6 +748,7 @@ export class MaltesePetRenderer implements PetRenderer {
           }
           if (this.rubDistance >= 128 && this.rubReversals >= 2) {
             this.resetRubState();
+            this.frostCoaxReduce = Math.min(1, this.frostCoaxReduce + 0.45);
             this.sound.playPetPurr(this.currentPan());
             this.spawnBurst("heart", 5);
             this.showMiniToast("呼噜呼噜～摸头好舒服 ♡");
@@ -599,6 +781,7 @@ export class MaltesePetRenderer implements PetRenderer {
 
       if (!wasDrag && dist < 8) {
         if (part === "head") {
+          this.frostCoaxReduce = Math.min(1, this.frostCoaxReduce + 0.25);
           this.sound.playPetPurr(this.currentPan());
           this.spawnBurst("heart", 4);
           this.earWave = 1.2;
@@ -890,7 +1073,54 @@ export class MaltesePetRenderer implements PetRenderer {
     this.velX += ((targetOffsetX - this.offsetX) * 95 - this.velX * 11) * dt;
     this.offsetX += this.velX * dt;
 
-    // 7. 病娇红丝带弹性追光标
+    // 6.5. 2-DOF 阻尼摆物理（头饰 + 项圈挂件）
+    const accX = (this.velX - this.prevOffsetVelX) / Math.max(0.008, dt);
+    const tiltVel = (this.tiltDeg - this.prevTiltDeg) / Math.max(0.008, dt);
+    this.prevOffsetVelX = this.velX;
+    this.prevTiltDeg = this.tiltDeg;
+
+    const headTorque =
+      Math.max(-18, Math.min(18, -accX * 0.025)) +
+      Math.max(-10, Math.min(10, -tiltVel * 0.06)) +
+      this.rubOffsetX * 0.72 +
+      Math.sin(nowMs * 0.0022) * (this.currentMood === "sleepy" ? 0.35 : 0.6);
+    this.accAngularVel += (-46 * this.accAngle - 6.8 * this.accAngularVel + headTorque) * dt;
+    this.accAngle += this.accAngularVel * dt;
+    this.accAngle = Math.max(-0.55, Math.min(0.55, this.accAngle));
+
+    const pendantTorque =
+      Math.max(-28, Math.min(28, -accX * 0.042)) +
+      Math.max(-14, Math.min(14, -tiltVel * 0.09)) +
+      this.rubOffsetX * 0.95 +
+      this.velHopY * 0.018 +
+      Math.sin(nowMs * 0.0018) * (this.currentMood === "sleepy" ? 0.45 : 0.75);
+    this.pendantAngularVel += (-54 * this.pendantAngle - 4.6 * this.pendantAngularVel + pendantTorque) * dt;
+    this.pendantAngle += this.pendantAngularVel * dt;
+    this.pendantAngle = Math.max(-0.92, Math.min(0.92, this.pendantAngle));
+
+    if (this.pendant === "brass_bell" && Math.abs(this.pendantAngularVel) > 2.8) {
+      const bellIntensity = Math.min(1, (Math.abs(this.pendantAngularVel) - 2.2) / 6.0);
+      this.sound.playCollarBell(bellIntensity, this.currentPan());
+    }
+
+    // 6.6. 音频节拍能量与脚底音环扩散
+    if (nowMs - this.audioPulseAt > 1400) {
+      this.audioPeak *= Math.pow(0.18, dt);
+    }
+    this.audioBeatEnergy *= Math.pow(this.currentMood === "sleepy" ? 0.28 : 0.04, dt);
+    for (let i = this.audioRings.length - 1; i >= 0; i--) {
+      const ring = this.audioRings[i];
+      ring.radius += dt * (this.currentMood === "sleepy" ? 28 : 74);
+      ring.alpha -= dt * (this.currentMood === "sleepy" ? 0.7 : 1.35);
+      if (ring.alpha <= 0.02) {
+        this.audioRings.splice(i, 1);
+      }
+    }
+
+    // 6.7. 交互式边缘薄霜 & ≤24 颗冷凝水滴（摸头哄好自动退雾）
+    this.updateFrostLayer(dt, nowMs, w, h);
+
+    // 7. 病娇红丝带抓光标弹性追光标
     if (nowMs < this.ribbonActiveUntil && this.stageEl) {
       const rect = this.stageEl.getBoundingClientRect();
       const targetX = Math.max(-24, Math.min(rect.width + 24, this.pointerScreenX - rect.left));
@@ -907,9 +1137,9 @@ export class MaltesePetRenderer implements PetRenderer {
       this.ambientTimer = 0;
       if (this.currentMood === "sleepy" || this.hormones.melatonin >= 68) {
         this.spawnParticle("zzz", w * 0.66, h * 0.34);
-      } else if (this.currentMood === "yandere" || this.hormones.cortisol >= 62) {
+      } else if (this.currentMood === "yandere" || this.effectiveCortisol() >= 62) {
         this.spawnParticle("yandere_heart", w * (0.25 + Math.random() * 0.5), h * 0.25);
-      } else if (this.hormones.cold_war_lock > 0 && this.currentMood === "pout") {
+      } else if (this.effectiveColdWarLock() > 0 && this.currentMood === "pout") {
         this.spawnParticle("ice", w * (0.3 + Math.random() * 0.4), h * 0.22);
       } else if (this.currentMood === "happy" || this.hormones.oxytocin >= 78) {
         this.spawnParticle("heart", w * (0.26 + Math.random() * 0.48), h * 0.26);
@@ -963,6 +1193,28 @@ export class MaltesePetRenderer implements PetRenderer {
       this.drawBoyfriendSilhouette(ctx, w, h, timeSec, heartPulse);
     }
 
+    // 2.5. 脚底踩点音环（纯细 arc，零 shadowBlur）
+    if (this.audioRings.length > 0) {
+      ctx.save();
+      for (const ring of this.audioRings) {
+        ctx.strokeStyle = ring.color;
+        ctx.globalAlpha = Math.max(0, ring.alpha);
+        ctx.lineWidth = 1.65;
+        ctx.beginPath();
+        ctx.ellipse(
+          w * 0.5 + this.offsetX,
+          h - 13,
+          ring.radius * 1.18,
+          ring.radius * 0.34,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // 3. 柔和小狗地面投影
     const shadowScale = Math.max(0.6, 1 + this.hopY / 45);
     ctx.fillStyle = "rgba(8, 5, 16, 0.36)";
@@ -1001,6 +1253,16 @@ export class MaltesePetRenderer implements PetRenderer {
 
     if (this.isTyping) {
       extraRotDeg += Math.sin(timeSec * 5.2) * 4.0;
+    }
+
+    const spikeBoost = nowMs < this.lateNightSpikeUntil ? Math.sin(timeSec * 36) * 2.2 : 0;
+    if (this.currentMood === "sleepy") {
+      // 打盹模式下节拍转为慢摇篮轻摆
+      extraRotDeg += Math.sin(timeSec * 1.6) * (0.8 + this.audioBeatEnergy * 2.2);
+    } else {
+      breathY -= this.audioBeatEnergy * 3.8;
+      extraScale *= 1 + this.audioBeatEnergy * 0.025;
+      extraRotDeg += spikeBoost;
     }
 
     // 两段式干脆切态缩放（前 35% 压扁蓄力收起旧态，后 65% 弹出新态，无重影）
@@ -1069,7 +1331,7 @@ export class MaltesePetRenderer implements PetRenderer {
       headParallaxY,
     );
 
-    // 8. 动态头饰（跨姿态平滑插值锚点 + 同步跟随 2.5D 头部视差）
+    // 8. 动态头饰（跨姿态平滑插值锚点 + 同步跟随 2.5D 头部视差 + 2-DOF 阻尼摆）
     drawAccessoryOverlay(
       ctx,
       this.accessory,
@@ -1081,7 +1343,27 @@ export class MaltesePetRenderer implements PetRenderer {
       this.moodBlend,
       headParallaxX,
       headParallaxY * 0.65,
+      this.accAngle,
     );
+
+    // 8.5. 项圈垂坠挂件（铜铃 / 红丝带心锁 / 暗夜月牙牌）
+    if (this.pendant !== "none") {
+      const collarAnchor = getInterpolatedHeadAnchor(this.prevMood, this.currentMood, this.moodBlend);
+      const collarX = drawSize * collarAnchor.cx + headParallaxX * 0.55;
+      const collarY = drawSize * (collarAnchor.eyeY + 0.23) + headParallaxY * 0.35;
+      const collarScale = (drawSize / 180) * collarAnchor.scale;
+      const effectiveCortisol = this.cortisolOverride ?? this.hormones.cortisol;
+      drawCollarPendant(
+        ctx,
+        this.pendant,
+        collarX,
+        collarY,
+        collarScale,
+        this.pendantAngle,
+        heartPulse,
+        effectiveCortisol,
+      );
+    }
 
     ctx.restore();
 
@@ -1097,6 +1379,232 @@ export class MaltesePetRenderer implements PetRenderer {
 
     // 11. 粒子层
     this.drawParticles(ctx);
+
+    // 12. 交互式边缘薄霜 & 冷凝水滴（置于最顶层可擦拭）
+    if (this.frostAlpha > 0.02 && this.frostCanvas) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, this.frostAlpha));
+      ctx.drawImage(this.frostCanvas, 0, 0, w, h);
+      ctx.restore();
+      this.drawFrostDroplets(ctx);
+    }
+  }
+
+  private effectiveColdWarLock(): number {
+    return this.coldWarLockOverride ?? this.hormones.cold_war_lock;
+  }
+
+  private effectiveCortisol(): number {
+    return this.cortisolOverride ?? this.hormones.cortisol;
+  }
+
+  private shouldShowFrost(): boolean {
+    if (!this.frostEnabled) return false;
+    const hour = new Date().getHours();
+    const isLateNight = hour >= 22 || hour < 6 || this.hormones.melatonin >= 60;
+    return (
+      this.effectiveColdWarLock() > 0 ||
+      this.currentMood === "yandere" ||
+      this.effectiveCortisol() >= 68 ||
+      isLateNight
+    );
+  }
+
+  private ensureFrostCanvas(): void {
+    if (this.frostCanvas && this.frostCtx) return;
+    const c = document.createElement("canvas");
+    c.width = 128;
+    c.height = 128;
+    const fctx = c.getContext("2d");
+    if (!fctx) return;
+    this.frostCanvas = c;
+    this.frostCtx = fctx;
+    this.paintEdgeFrost(fctx, this.effectiveColdWarLock() > 0);
+  }
+
+  private paintEdgeFrost(fctx: CanvasRenderingContext2D, isCold: boolean): void {
+    this.frostIsCold = isCold;
+    fctx.save();
+    fctx.globalCompositeOperation = "source-over";
+    fctx.clearRect(0, 0, 128, 128);
+
+    // 中心透明、四周边缘凝结半透明霜雾
+    const edge = fctx.createRadialGradient(64, 66, 26, 64, 64, 82);
+    if (isCold) {
+      edge.addColorStop(0, "rgba(186, 230, 253, 0)");
+      edge.addColorStop(0.55, "rgba(186, 230, 253, 0.22)");
+      edge.addColorStop(1, "rgba(224, 242, 254, 0.68)");
+    } else {
+      edge.addColorStop(0, "rgba(244, 238, 248, 0)");
+      edge.addColorStop(0.58, "rgba(245, 232, 242, 0.18)");
+      edge.addColorStop(1, "rgba(255, 248, 252, 0.56)");
+    }
+    fctx.fillStyle = edge;
+    fctx.fillRect(0, 0, 128, 128);
+
+    // 边缘细腻雾斑
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      const dist = 54 + (i % 3) * 8;
+      const bx = 64 + Math.cos(a) * dist;
+      const by = 64 + Math.sin(a) * dist;
+      const r = 16 + (i % 4) * 5;
+      const g = fctx.createRadialGradient(bx, by, 1, bx, by, r);
+      g.addColorStop(0, isCold ? "rgba(224, 242, 254, 0.42)" : "rgba(255, 245, 248, 0.34)");
+      g.addColorStop(1, "rgba(255, 255, 255, 0)");
+      fctx.fillStyle = g;
+      fctx.beginPath();
+      fctx.arc(bx, by, r, 0, Math.PI * 2);
+      fctx.fill();
+    }
+
+    // 冷战专属冰晶几何细线
+    if (isCold) {
+      fctx.strokeStyle = "rgba(224, 242, 254, 0.55)";
+      fctx.lineWidth = 0.85;
+      const corners: Array<[number, number, number]> = [
+        [8, 8, 0.78],
+        [120, 10, 2.35],
+        [10, 120, -0.78],
+        [118, 118, -2.35],
+      ];
+      for (const [cx, cy, dir] of corners) {
+        for (let k = -1; k <= 1; k++) {
+          const ang = dir + k * 0.42;
+          fctx.beginPath();
+          fctx.moveTo(cx, cy);
+          fctx.lineTo(cx + Math.cos(ang) * 22, cy + Math.sin(ang) * 22);
+          fctx.stroke();
+        }
+      }
+    }
+    fctx.restore();
+  }
+
+  private wipeFrostAt(lx: number, ly: number): void {
+    const fctx = this.frostCtx;
+    if (!fctx) return;
+
+    const fx = (lx / Math.max(1, this.stageW)) * 128;
+    const fy = (ly / Math.max(1, this.stageH)) * 128;
+    const prevX = this.lastWipeX < 0 ? fx : this.lastWipeX;
+    const prevY = this.lastWipeY < 0 ? fy : this.lastWipeY;
+    const dist = Math.hypot(fx - prevX, fy - prevY);
+    this.lastWipeX = fx;
+    this.lastWipeY = fy;
+    if (dist < 1.2) return;
+
+    fctx.save();
+    fctx.globalCompositeOperation = "destination-out";
+    const brushR = 14;
+    const grad = fctx.createRadialGradient(fx, fy, 1, fx, fy, brushR);
+    grad.addColorStop(0, "rgba(0,0,0,0.92)");
+    grad.addColorStop(0.65, "rgba(0,0,0,0.45)");
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    fctx.fillStyle = grad;
+    fctx.beginPath();
+    fctx.arc(fx, fy, brushR, 0, Math.PI * 2);
+    fctx.fill();
+    fctx.restore();
+
+    const speedNorm = Math.min(1, dist / 18);
+    const pan = Math.max(-0.85, Math.min(0.85, (lx / Math.max(1, this.stageW) - 0.5) * 1.6));
+    this.sound.playGlassWipe(speedNorm, pan);
+
+    // 记录擦开的小洞，小马视线凑近偷看
+    this.lastWipeHoleX = lx;
+    this.lastWipeHoleY = ly;
+    this.lastWipeHoleAt = performance.now();
+
+    // 偶发轻轻哈气并在雾面上留粉爱心或小肉垫爪印
+    const now = performance.now();
+    if (now - this.lastBreathAt > 4600 && dist > 3.5) {
+      this.lastBreathAt = now;
+      this.sound.playWarmBreath();
+      this.breathStampToggle = !this.breathStampToggle;
+      this.spawnParticle(this.breathStampToggle ? "heart" : "paw", lx, ly);
+    }
+  }
+
+  private updateFrostLayer(dt: number, nowMs: number, w: number, h: number): void {
+    const active = this.shouldShowFrost();
+    if (this.frostCoaxReduce > 0) {
+      this.frostCoaxReduce = Math.max(0, this.frostCoaxReduce - dt * 0.08);
+    }
+    const targetAlpha = active ? Math.max(0, 0.92 - this.frostCoaxReduce * 0.85) : 0;
+
+    if (active && !this.frostCanvas) {
+      this.ensureFrostCanvas();
+    } else if (active && this.frostCtx && this.frostIsCold !== (this.effectiveColdWarLock() > 0)) {
+      this.paintEdgeFrost(this.frostCtx, this.effectiveColdWarLock() > 0);
+    }
+
+    this.frostAlpha += (targetAlpha - this.frostAlpha) * Math.min(1, dt * (active ? 1.4 : 2.2));
+    if (!active && this.frostAlpha < 0.015 && this.frostCanvas) {
+      this.disposeFrostLayer();
+      return;
+    }
+
+    // 擦开孔洞后短暂让视线凑近偷看
+    if (nowMs - this.lastWipeHoleAt < 1800 && this.pointerInside) {
+      this.targetGazeX = Math.max(-1, Math.min(1, (this.lastWipeHoleX - w * 0.5) / (w * 0.5)));
+      this.targetGazeY = Math.max(-1, Math.min(1, (this.lastWipeHoleY - h * 0.48) / (h * 0.5)));
+    }
+
+    // ≤24 颗冷凝滑落水滴
+    if (this.frostAlpha > 0.2 && this.frostDroplets.length < 24 && Math.random() < dt * 2.4) {
+      const onLeft = Math.random() > 0.5;
+      this.frostDroplets.push({
+        x: onLeft ? 6 + Math.random() * 24 : w - 6 - Math.random() * 24,
+        y: 6 + Math.random() * (h * 0.45),
+        vy: 8 + Math.random() * 14,
+        r: 1.4 + Math.random() * 1.6,
+        alpha: 0.42 + Math.random() * 0.35,
+        trail: 6 + Math.random() * 12,
+      });
+    }
+    for (let i = this.frostDroplets.length - 1; i >= 0; i--) {
+      const d = this.frostDroplets[i];
+      d.vy += 12 * dt;
+      d.y += d.vy * dt;
+      if (d.y > h - 8) {
+        this.frostDroplets.splice(i, 1);
+      }
+    }
+
+    // 缓慢重新凝结一层薄霜（避免擦完永久消失）
+    this.frostBuildCooldown += dt;
+    if (active && this.frostCtx && this.frostBuildCooldown > 18 && nowMs - this.lastWipeHoleAt > 6000) {
+      this.frostBuildCooldown = 0;
+      this.paintEdgeFrost(this.frostCtx, this.effectiveColdWarLock() > 0);
+    }
+  }
+
+  private drawFrostDroplets(ctx: CanvasRenderingContext2D): void {
+    if (this.frostDroplets.length === 0) return;
+    ctx.save();
+    for (const d of this.frostDroplets) {
+      const a = d.alpha * Math.min(1, this.frostAlpha);
+      // 淡滑痕
+      ctx.strokeStyle = `rgba(226, 240, 255, ${(a * 0.28).toFixed(3)})`;
+      ctx.lineWidth = d.r * 0.75;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(d.x, Math.max(0, d.y - d.trail));
+      ctx.lineTo(d.x, d.y);
+      ctx.stroke();
+
+      // 水滴本体 + 白点高光
+      ctx.fillStyle = `rgba(235, 246, 255, ${(a * 0.72).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 255, 255, ${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(d.x - d.r * 0.3, d.y - d.r * 0.3, Math.max(0.5, d.r * 0.32), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   /**
@@ -1130,10 +1638,16 @@ export class MaltesePetRenderer implements PetRenderer {
       const earFlutter =
         earWeight *
         (Math.sin(timeSec * 9.5 + i * 0.7) * this.earWave * 2.4 +
+          (this.currentMood === "sleepy"
+            ? Math.sin(timeSec * 1.9) * this.audioBeatEnergy * 0.7
+            : Math.sin(timeSec * 16 + i * 0.9) * this.audioBeatEnergy * 2.1) +
           (this.pointerInside ? Math.sin(timeSec * 3.8) * 0.9 : 0));
 
       const dx = headParallaxX * upperWeight + earFlutter;
-      const dy = headParallaxY * upperWeight - chestWeight * breathPhase * 0.9;
+      const dy =
+        headParallaxY * upperWeight -
+        chestWeight * breathPhase * 0.9 -
+        chestWeight * this.audioBeatEnergy * 1.1;
       const widthScale = 1 + chestWeight * chestExpand + earWeight * this.earWave * 0.016;
       const dw = drawSize * widthScale;
 
@@ -1155,9 +1669,9 @@ export class MaltesePetRenderer implements PetRenderer {
   ): void {
     if (mood === "sleepy") return;
     const dopaNorm = Math.max(0, Math.min(1, this.hormones.dopamine / 100));
-    const isCold = mood === "pout" && this.hormones.cold_war_lock > 0;
-    const wagHz = isCold ? 0.6 : 1.7 + dopaNorm * 5.2 + (this.earWave > 0.2 ? 2.4 : 0);
-    const wagAmp = isCold ? 0.06 : 0.18 + dopaNorm * 0.28;
+    const isCold = mood === "pout" && this.effectiveColdWarLock() > 0;
+    const wagHz = isCold ? 0.6 : 1.7 + dopaNorm * 5.2 + (this.earWave > 0.2 ? 2.4 : 0) + this.audioBeatEnergy * 2.6;
+    const wagAmp = isCold ? 0.06 : 0.18 + dopaNorm * 0.28 + this.audioBeatEnergy * 0.14;
     const angle = Math.sin(timeSec * Math.PI * 2 * wagHz) * wagAmp + 0.42;
 
     ctx.save();
@@ -1211,7 +1725,7 @@ export class MaltesePetRenderer implements PetRenderer {
     }
 
     // 病娇 / 高皮质醇：随实时 BPM 闪烁的暗红琉璃瞳光
-    if (this.currentMood === "yandere" || this.hormones.cortisol >= 70) {
+    if (this.currentMood === "yandere" || this.effectiveCortisol() >= 70) {
       const glintAlpha = 0.22 + heartPulse * 0.48;
       [-1, 1].forEach((dir) => {
         const ex = cx + dir * eyeSpan;
@@ -1244,7 +1758,7 @@ export class MaltesePetRenderer implements PetRenderer {
     const cx = w * 0.5 + this.offsetX * 0.65 - this.gazeX * 3.2;
     const baseY = h - 18;
     const sway = Math.sin(timeSec * 1.8) * 2.2 + this.gazeX * 4.5;
-    const isYandere = this.currentMood === "yandere" || this.hormones.cortisol >= 68;
+    const isYandere = this.currentMood === "yandere" || this.effectiveCortisol() >= 68;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1441,6 +1955,23 @@ export class MaltesePetRenderer implements PetRenderer {
         ctx.moveTo(0, -s);
         ctx.lineTo(0, s);
         ctx.stroke();
+      } else if (p.kind === "paw") {
+        const s = p.size * 0.58;
+        ctx.fillStyle = p.color;
+        // 中心肉垫
+        ctx.beginPath();
+        ctx.ellipse(0, s * 0.35, s * 0.68, s * 0.52, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 三颗圆润小趾垫
+        ctx.beginPath();
+        ctx.ellipse(-s * 0.66, -s * 0.38, s * 0.28, s * 0.34, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(0, -s * 0.62, s * 0.3, s * 0.36, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(s * 0.66, -s * 0.38, s * 0.28, s * 0.34, 0.35, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
     }

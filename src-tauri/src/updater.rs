@@ -1,8 +1,8 @@
 //! 应用内一键自动更新引擎 + v0.7.0 主动推送（SSE 秒级唤醒 + 10 分钟兜底轮询）
 //! - 更新源：通过编译期环境变量 `LIUBENDOU_UPDATE_MANIFEST_URL` 注入（默认空，纯离线不发起请求）
 //! - SSE 推送：通过编译期环境变量 `LIUBENDOU_EVENTS_SSE_URL` 注入（未配置、断网或 404 时静默退避）
-//! - 通道自动隔离：检测同目录是否存在 UninstallGuard.exe -> official / friend，绝不跨通道覆盖掉 32 位卸载锁
-//! - 完整安全校验：复用 crate::crypto::Sha256（FIPS-180-4），通过后才释放引擎并拉起新版 17MB 安装器
+//! - 通道自动隔离：检测同目录是否存在官方通道标记 -> official / friend
+//! - 完整安全校验：复用 crate::crypto::Sha256（FIPS-180-4），通过后才释放引擎并拉起新版安装器
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -201,7 +201,7 @@ pub fn spawn_update_push_listener(app: AppHandle) {
         }
     });
 
-    // 2. 秒级 SSE 推送监听（未配置 / 断网 / 404 时静默跳过或退避）
+    // 2. 秒级 SSE 推送监听（未配置 / 断网 / 404 时指数退避静默重连）
     if EVENTS_SSE_URL.is_empty() {
         return;
     }
@@ -228,11 +228,15 @@ pub fn spawn_update_push_listener(app: AppHandle) {
                     loop {
                         match tokio::time::timeout(Duration::from_secs(120), resp.chunk()).await {
                             Ok(Ok(Some(bytes))) => {
+                                if byte_buf.len() + bytes.len() > 32_768 {
+                                    byte_buf.clear();
+                                }
                                 byte_buf.extend_from_slice(&bytes);
                                 while let Some(nl) = byte_buf.iter().position(|&b| b == b'\n') {
                                     let raw_line: Vec<u8> = byte_buf.drain(..=nl).collect();
-                                    let line_str = String::from_utf8_lossy(&raw_line);
-                                    let line = line_str.trim_end_matches(['\r', '\n']);
+                                    let line = String::from_utf8_lossy(&raw_line)
+                                        .trim_end_matches(['\r', '\n'])
+                                        .to_string();
                                     if let Some(ev) = line.strip_prefix("event:") {
                                         cur_event = ev.trim().to_string();
                                     } else if let Some(data) = line.strip_prefix("data:") {
@@ -285,6 +289,17 @@ pub async fn download_and_install(
     if !info.has_update {
         return Err("当前已是最新版本".to_string());
     }
+    let clean_ver = info.latest_version.trim().trim_start_matches('v');
+    if clean_ver.is_empty()
+        || clean_ver.len() > 16
+        || !clean_ver.chars().all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return Err("更新清单版本号格式非法，已安全拦截".to_string());
+    }
+    let expected_sha = info.sha256.trim();
+    if expected_sha.len() != 64 || !expected_sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("更新清单缺少有效的 64 位 SHA-256 校验值，已拒绝下载".to_string());
+    }
 
     let _ = app.emit(
         "update-progress",
@@ -292,7 +307,7 @@ pub async fn download_and_install(
             downloaded: 0,
             total: info.size,
             percent: 0.0,
-            stage: "正在连接北京高速更新节点...".to_string(),
+            stage: "正在连接更新节点...".to_string(),
         },
     );
 
@@ -311,22 +326,10 @@ pub async fn download_and_install(
         return Err(format!("下载返回 HTTP {}", resp.status()));
     }
 
-    let ver_clean = info.latest_version.trim();
-    if ver_clean.is_empty()
-        || ver_clean.len() > 24
-        || !ver_clean.chars().all(|c| c.is_ascii_digit() || c == '.')
-    {
-        return Err("更新版本号格式非法，已拒绝下载".to_string());
-    }
-    let expected_sha = info.sha256.trim();
-    if expected_sha.len() != 64 || !expected_sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("更新清单缺少有效的 64 位 SHA-256 校验值，已拒绝下载".to_string());
-    }
-
     let total = resp.content_length().unwrap_or(info.size);
     let out_path: PathBuf = std::env::temp_dir().join(format!(
         "liubendou_update_{}_{}.exe",
-        info.channel, ver_clean
+        info.channel, clean_ver
     ));
     let mut file =
         std::fs::File::create(&out_path).map_err(|e| format!("无法创建临时更新文件: {}", e))?;

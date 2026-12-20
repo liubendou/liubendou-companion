@@ -181,6 +181,10 @@
   transform: rotateY(180deg);
 }
 
+.flip-face[data-face-inactive="true"] * {
+  animation-play-state: paused !important;
+}
+
 /* 房间微尘 / 萤火虫 / 窗外细雨动效 */
 .room-dust {
   position: absolute;

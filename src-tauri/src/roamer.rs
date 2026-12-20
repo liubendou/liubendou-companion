@@ -1,12 +1,13 @@
 //! v0.7.0 身体革命：寄生整个 Windows 桌面的活体物理小狗引擎
 //! - 320×210 透明置顶无阴影窗口（index.html?mode=roamer）
-//! - 透明区域全点击穿透，仅在鼠标进入小狗身体或叼着的纸团热区时动态关闭穿透
-//! - 真实窗口边界感知：任务栏巡逻 -> 抛物线跳上真实窗口标题栏 -> 跟随窗口拖动（拖太快会打滑吐槽）
+//! - 透明区域全点击穿透，仅在鼠标进入小狗身体/叼着的纸团/捉迷藏露出耳尾热区时动态关闭穿透
+//! - 真实窗口边界感知：任务栏巡逻 -> 抛物线跳上真实窗口标题栏 -> 跟随窗口拖动 -> 急刹悬崖吊单杠 -> 多级坠落弹跳
+//! - v0.12.0 P0-2：悬崖吊单杠托救、高皮质醇侧边框偷瞄（WallPeek）、掀窗捉迷藏（HideSeek）、WASAPI 电平律动响应
 //! - 拎后颈皮交互：GetAsyncKeyState(VK_LBUTTON) 丝滑跟手 + 摆锤倾角 + 松手重力落回最近窗台/任务栏
 //! - 100% 安全无害：绝不触碰任何真实文件；全屏游戏/视频自动缩回右下角打盹；关闭时 0% CPU 休眠
 
 use rand::Rng;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,6 +21,85 @@ const WIN_H_LOGICAL: f64 = 210.0;
 // 小狗脚底在窗口内的逻辑坐标（居中偏下，上方留给气泡，左右留给肉垫脚印）
 const FOOT_X_LOGICAL: f64 = 160.0;
 const FOOT_Y_LOGICAL: f64 = 188.0;
+const ROAMER_STATS_KV_KEY: &str = "roamer_stats_v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RoamerStats {
+    pub ledge_rescues: u32,
+    pub hideseek_wins: u32,
+}
+
+pub fn get_roamer_stats(db: &crate::memory::MemoryStore) -> RoamerStats {
+    db.get_kv(ROAMER_STATS_KV_KEY)
+        .and_then(|s| serde_json::from_str::<RoamerStats>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn record_roamer_stat(app: &AppHandle, rescue: bool, hideseek: bool) -> RoamerStats {
+    let st = app.state::<AppState>();
+    let db = st.db.lock().unwrap();
+    let mut stats = get_roamer_stats(&db);
+    if rescue {
+        stats.ledge_rescues = stats.ledge_rescues.saturating_add(1);
+    }
+    if hideseek {
+        stats.hideseek_wins = stats.hideseek_wins.saturating_add(1);
+    }
+    if let Ok(json) = serde_json::to_string(&stats) {
+        db.set_kv(ROAMER_STATS_KV_KEY, &json);
+    }
+    stats
+}
+
+fn pick_hideseek_reward(app: &AppHandle) -> (String, String) {
+    // 严格只从已烘焙 PrebakeStore 缓存或安全内置实话池取词；严禁唤醒休眠 4B、严禁剧透未解锁 Tier3 秘密！
+    let prebaked = {
+        let st = app.state::<AppState>();
+        let mut pb = st.prebake.lock().unwrap();
+        if let Some(reward) = pb.pop_reward_line() {
+            Some((
+                reward,
+                "被掀出来那一下心跳好快……这句夸夸只给你听。".to_string(),
+            ))
+        } else if let Some(t) = pb.pop_touch("head") {
+            Some((t.reply, t.inner_os))
+        } else {
+            pb.pop_peek().map(|p| {
+                (
+                    p,
+                    "糟了，耳朵还是露太多了…被你找到其实有点开心。".to_string(),
+                )
+            })
+        }
+    };
+    if let Some((cap, os)) = prebaked {
+        return (cap, os);
+    }
+    const SAFE_POOL: [(&str, &str); 5] = [
+        (
+            "（瞬间捂脸爆红）作、作弊！你肯定偷看我尾巴了！",
+            "明明藏得那么好……被掀窗找到的那一下心跳超快。",
+        ),
+        (
+            "哼，算你眼尖！这局让你赢，下一局我换个更刁钻的窗！",
+            "才不是故意把耳朵留在外边等你来找的。",
+        ),
+        (
+            "呜啊别盯着我看——耳尖都藏不住了还怎么当高冷小狗！",
+            "一被你找到就忍不住摇尾巴，真没出息。",
+        ),
+        (
+            "（假装淡定整理毛发）咳，我本来就打算出来了。",
+            "幸好你真的有在找我，不是随便滑过去。",
+        ),
+        (
+            "被抓现行啦……那作为奖励，摸头次数先给你赊一笔。",
+            "每次被你从窗口后面揪出来，都觉得被认真偏爱着。",
+        ),
+    ];
+    let idx = rand::thread_rng().gen_range(0..SAFE_POOL.len());
+    (SAFE_POOL[idx].0.to_string(), SAFE_POOL[idx].1.to_string())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoamMode {
@@ -30,6 +110,9 @@ enum RoamMode {
     Sleep,
     Runaway,
     Yarn,
+    LedgeHang,
+    WallPeek,
+    HideSeek,
 }
 
 impl RoamMode {
@@ -42,6 +125,9 @@ impl RoamMode {
             RoamMode::Sleep => "sleep",
             RoamMode::Runaway => "runaway",
             RoamMode::Yarn => "yarn",
+            RoamMode::LedgeHang => "ledge_hang",
+            RoamMode::WallPeek => "wall_peek",
+            RoamMode::HideSeek => "hide_seek",
         }
     }
 }
@@ -67,6 +153,12 @@ pub struct RoamerFrame {
     pub bundle: bool,
     pub yarn_x: Option<f32>,
     pub yarn_y: Option<f32>,
+    pub peeking_part: Option<String>, // "ear" | "tail"
+    pub hide_progress: f32,           // 0.0 ..= 1.0
+    pub hide_revealed: bool,
+    pub ledge_danger: f32,            // 0.0 ..= 1.0
+    pub audio_beat: bool,
+    pub audio_peak: f32,
 }
 
 struct RoamerInner {
@@ -104,10 +196,44 @@ struct RoamerInner {
     runaway_peek_until: Instant,
     runaway_step: u8,
     yarn_active: bool,
+    desktop_ball_active: bool,
     yarn_world_x: f64,
     yarn_world_y: f64,
     yarn_vx: f64,
     yarn_vy: f64,
+    // v0.12.0 P0-2：悬崖吊单杠 & 多级坠落
+    last_perch_vx: f64,
+    ledge_started_at: Instant,
+    ledge_duration: Duration,
+    ledge_danger: f32,
+    ledge_cooldown_until: Instant,
+    ledge_pending_rescue_stat: bool,
+    falling_from_ledge: bool,
+    last_fall_from_hwnd: usize,
+    bounces_left: u8,
+    // v0.12.0 P0-2：侧边框半脸偷瞄（WallPeek）
+    wall_peek_hwnd: usize,
+    wall_peek_side: i8, // -1 left edge, 1 right edge
+    wall_peek_ratio_y: f64,
+    last_wall_peek: Instant,
+    // v0.12.0 P0-2：掀窗捉迷藏（HideSeek）
+    hide_hwnd: usize,
+    hide_origin_x: i32,
+    hide_origin_y: i32,
+    hide_side: i8, // -1 left, 1 right, 0 top
+    hide_anchor_offset_y: f64,
+    hide_anchor_offset_x: f64,
+    peeking_part: Option<String>, // "ear" | "tail"
+    hide_started_at: Instant,
+    hide_duration: Duration,
+    hide_progress: f32,
+    hide_revealed: bool,
+    hide_reveal_until: Instant,
+    hide_pending_reward: bool,
+    // v0.12.0 P0-1：WASAPI 律动反应
+    beat_hop_until: Instant,
+    last_silence_bubble: Instant,
+    last_spike_bubble: Instant,
 }
 
 impl Default for RoamerInner {
@@ -147,10 +273,40 @@ impl Default for RoamerInner {
             runaway_peek_until: now,
             runaway_step: 0,
             yarn_active: false,
+            desktop_ball_active: false,
             yarn_world_x: 900.0,
             yarn_world_y: 900.0,
             yarn_vx: 0.0,
             yarn_vy: 0.0,
+            last_perch_vx: 0.0,
+            ledge_started_at: now,
+            ledge_duration: Duration::from_millis(2500),
+            ledge_danger: 0.0,
+            ledge_cooldown_until: now,
+            ledge_pending_rescue_stat: false,
+            falling_from_ledge: false,
+            last_fall_from_hwnd: 0,
+            bounces_left: 0,
+            wall_peek_hwnd: 0,
+            wall_peek_side: 1,
+            wall_peek_ratio_y: 0.35,
+            last_wall_peek: now - Duration::from_secs(60),
+            hide_hwnd: 0,
+            hide_origin_x: 0,
+            hide_origin_y: 0,
+            hide_side: 1,
+            hide_anchor_offset_y: 90.0,
+            hide_anchor_offset_x: 120.0,
+            peeking_part: None,
+            hide_started_at: now,
+            hide_duration: Duration::from_secs(45),
+            hide_progress: 0.0,
+            hide_revealed: false,
+            hide_reveal_until: now,
+            hide_pending_reward: false,
+            beat_hop_until: now,
+            last_silence_bubble: now - Duration::from_secs(120),
+            last_spike_bubble: now - Duration::from_secs(120),
         }
     }
 }
@@ -178,6 +334,18 @@ impl RoamerController {
         if on {
             st.initialized = false;
             st.mode = RoamMode::Patrol;
+            st.perch_hwnd = 0;
+            st.wall_peek_hwnd = 0;
+            st.hide_hwnd = 0;
+            st.peeking_part = None;
+            st.hide_progress = 0.0;
+            st.hide_revealed = false;
+            st.hide_pending_reward = false;
+            st.ledge_danger = 0.0;
+            st.ledge_pending_rescue_stat = false;
+            st.falling_from_ledge = false;
+            st.desktop_ball_active = false;
+            st.yarn_active = false;
             st.say("出来巡逻啦，别想背着我偷懒。", 4);
         } else if let Some(w) = app.get_webview_window("roamer") {
             let _ = w.hide();
@@ -192,6 +360,16 @@ impl RoamerController {
             st.drag_grabbed = true;
             st.mode = RoamMode::Dragged;
             st.perch_hwnd = 0;
+            st.wall_peek_hwnd = 0;
+            st.hide_hwnd = 0;
+            st.peeking_part = None;
+            st.hide_revealed = false;
+            st.hide_progress = 0.0;
+            st.hide_pending_reward = false;
+            st.ledge_danger = 0.0;
+            st.falling_from_ledge = false;
+            st.desktop_ball_active = false;
+            st.yarn_active = false;
             st.vx = 0.0;
             st.vy = 0.0;
             if let Some((cx, _)) = window_watch::get_cursor_pos() {
@@ -213,6 +391,32 @@ impl RoamerController {
 
     pub fn on_pet_click(&self) -> Option<String> {
         let mut st = self.inner.lock().unwrap();
+        let now = Instant::now();
+        if st.mode == RoamMode::HideSeek && !st.hide_revealed {
+            st.hide_revealed = true;
+            st.hide_pending_reward = true;
+            st.hide_reveal_until = now + Duration::from_secs(4);
+            st.hide_progress = 1.0;
+            st.say("（瞬间捂脸爆红）被、被抓现行了！", 4);
+            return None;
+        }
+        if st.mode == RoamMode::LedgeHang {
+            st.mode = RoamMode::Perch;
+            st.ledge_danger = 0.0;
+            st.mode_until = now + Duration::from_secs(12);
+            st.ledge_cooldown_until = now + Duration::from_secs(8);
+            st.ledge_pending_rescue_stat = true;
+            st.say("（耳根瞬间红透）谁、谁要你拉了！我自己爬得上来！", 4);
+            return None;
+        }
+        if st.mode == RoamMode::WallPeek {
+            st.wall_peek_hwnd = 0;
+            st.mode = RoamMode::Jump;
+            st.vy = -180.0;
+            st.vx = -(st.wall_peek_side as f64) * 90.0;
+            st.say("（猛地缩回尾巴）…被发现了，不许笑。", 4);
+            return None;
+        }
         if st.mode == RoamMode::Runaway {
             st.mode = RoamMode::Patrol;
             st.facing = -st.runaway_dir;
@@ -269,6 +473,7 @@ impl RoamerController {
             st.facing = st.runaway_dir;
             st.perch_hwnd = 0;
             st.yarn_active = false;
+            st.desktop_ball_active = false;
             st.drag_grabbed = false;
             st.y = wa_b as f64;
             st.mode = RoamMode::Runaway;
@@ -306,6 +511,7 @@ impl RoamerController {
             st.drag_grabbed = false;
             st.y = wa_b as f64;
             st.mode = RoamMode::Yarn;
+            st.desktop_ball_active = false;
             st.yarn_active = true;
             st.yarn_world_x = (st.x + dir * 92.0 * scale).clamp(wa_l as f64 + 60.0 * scale, wa_r as f64 - 60.0 * scale);
             st.yarn_world_y = wa_b as f64 - 68.0 * scale;
@@ -317,6 +523,204 @@ impl RoamerController {
         if was_off {
             let _ = app.emit("roamer-toggled", true);
         }
+    }
+
+    /// v0.13.0 P0-2：短锁快照真实窗口矩形与当前小狗脚底物理坐标（严禁锁内调用 Win32）
+    pub fn snapshot_windows_and_pos(&self) -> (Vec<crate::window_watch::WindowRect>, f64, f64) {
+        let st = self.inner.lock().unwrap();
+        (st.cached_windows.clone(), st.x, st.y)
+    }
+
+    /// v0.13.0 P0-2：联动纯 Win32 `desktop_ball` 弹跳覆盖层，避免与内置 `throw_yarn_ball` 双球穿帮
+    pub fn on_desktop_ball_update(&self, _app: &AppHandle, x: f64, y: f64, caught: bool) {
+        if !self.is_enabled() {
+            return;
+        }
+        let now = Instant::now();
+        let mut st = self.inner.lock().unwrap();
+        if matches!(
+            st.mode,
+            RoamMode::Dragged | RoamMode::HideSeek | RoamMode::LedgeHang | RoamMode::Sleep
+        ) {
+            return;
+        }
+        if caught {
+            st.desktop_ball_active = false;
+            st.yarn_active = false;
+            st.mode = RoamMode::Patrol;
+            st.facing = if x >= st.x { 1 } else { -1 };
+            st.mode_until = now + Duration::from_secs(9);
+            st.say("哼，接住啦！下次丢远点！", 4);
+            return;
+        }
+        let entering = !st.desktop_ball_active || st.mode != RoamMode::Yarn;
+        st.perch_hwnd = 0;
+        st.wall_peek_hwnd = 0;
+        st.hide_hwnd = 0;
+        st.peeking_part = None;
+        st.ledge_danger = 0.0;
+        st.falling_from_ledge = false;
+        st.desktop_ball_active = true;
+        // 关键：关闭 roamer WebView2 内置毛线球渲染，彻底杜绝双球穿帮
+        st.yarn_active = false;
+        st.mode = RoamMode::Yarn;
+        st.yarn_world_x = x;
+        st.yarn_world_y = y;
+        st.mode_until = now + Duration::from_millis(1200);
+        if entering {
+            st.facing = if x >= st.x { 1 } else { -1 };
+            st.say("喂！这球怎么弹满屏幕……（爪子冲出去了）", 3);
+        }
+    }
+
+    /// v0.12.0 P0-2：发起「掀窗捉迷藏」— 优先挑非最大化可见窗外边框露 32% 耳/尾，拖动>=48px/最小化/关闭/点耳尖即抓出！
+    pub fn start_hide_and_seek(&self, app: &AppHandle) -> Result<String, String> {
+        // 锁外调用 Win32，杜绝跨线程死锁
+        let (wa_l, wa_t, wa_r, wa_b) = window_watch::get_work_area();
+        let wa_w = (wa_r - wa_l).max(640);
+        let wa_h = (wa_b - wa_t).max(480);
+        let wins = window_watch::list_perchable_windows();
+        let scale = app
+            .get_webview_window("roamer")
+            .and_then(|w| w.scale_factor().ok())
+            .unwrap_or(1.0)
+            .max(1.0);
+
+        let mut rng = rand::thread_rng();
+        let part = if rng.gen_bool(0.55) { "ear" } else { "tail" };
+
+        // 优先挑选非最大化且某一条外边框有足够露边空间的可见窗口
+        let mut chosen: Option<(WindowRect, i8, f64, f64)> = None;
+        let margin_side = (52.0 * scale) as i32;
+        let margin_top = (64.0 * scale) as i32;
+
+        let mut non_max: Vec<WindowRect> = wins
+            .into_iter()
+            .filter(|w| {
+                let ww = w.right - w.left;
+                let wh = w.bottom - w.top;
+                let is_maximized = ww >= (wa_w as f64 * 0.94) as i32 && wh >= (wa_h as f64 * 0.94) as i32;
+                !is_maximized && ww >= (260.0 * scale) as i32 && wh >= (180.0 * scale) as i32
+            })
+            .collect();
+        if !non_max.is_empty() {
+            let start_idx = rng.gen_range(0..non_max.len());
+            for i in 0..non_max.len() {
+                let w = &non_max[(start_idx + i) % non_max.len()];
+                let can_left = w.left - wa_l >= margin_side;
+                let can_right = wa_r - w.right >= margin_side;
+                let can_top = w.top - wa_t >= margin_top;
+                let side = if can_right && (!can_left || rng.gen_bool(0.5)) {
+                    Some(1i8)
+                } else if can_left {
+                    Some(-1i8)
+                } else if can_top {
+                    Some(0i8)
+                } else {
+                    None
+                };
+                if let Some(s) = side {
+                    let wh = (w.bottom - w.top).max(160) as f64;
+                    let ww = (w.right - w.left).max(260) as f64;
+                    let oy = if part == "ear" {
+                        (wh * 0.28).clamp(58.0 * scale, (wh - 42.0 * scale).max(58.0 * scale))
+                    } else {
+                        (wh * 0.62).clamp(64.0 * scale, (wh - 30.0 * scale).max(64.0 * scale))
+                    };
+                    let ox = rng.gen_range((64.0 * scale)..=((ww - 64.0 * scale).max(65.0 * scale)));
+                    chosen = Some((w.clone(), s, ox, oy));
+                    break;
+                }
+            }
+            non_max.clear();
+        }
+
+        let was_off = !self.enabled.swap(true, Ordering::Relaxed);
+        let now = Instant::now();
+        let challenge_msg: String;
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.perch_hwnd = 0;
+            st.wall_peek_hwnd = 0;
+            st.yarn_active = false;
+            st.desktop_ball_active = false;
+            st.drag_grabbed = false;
+            st.ledge_danger = 0.0;
+            st.falling_from_ledge = false;
+            st.mode = RoamMode::HideSeek;
+            st.peeking_part = Some(part.to_string());
+            st.hide_started_at = now;
+            st.hide_duration = Duration::from_secs(45);
+            st.hide_progress = 0.0;
+            st.hide_revealed = false;
+            st.hide_pending_reward = false;
+            st.hide_reveal_until = now;
+            st.initialized = true;
+
+            if let Some((win, side, ox, oy)) = chosen {
+                let title_short: String = win.title.chars().take(12).collect();
+                st.hide_hwnd = win.hwnd_id;
+                st.hide_origin_x = win.left;
+                st.hide_origin_y = win.top;
+                st.hide_side = side;
+                st.hide_anchor_offset_x = ox;
+                st.hide_anchor_offset_y = oy;
+                match side {
+                    -1 => {
+                        st.x = (win.left as f64) - 24.0 * scale;
+                        st.y = (win.top as f64) + oy;
+                        st.facing = -1;
+                    }
+                    1 => {
+                        st.x = (win.right as f64) + 24.0 * scale;
+                        st.y = (win.top as f64) + oy;
+                        st.facing = 1;
+                    }
+                    _ => {
+                        st.x = (win.left as f64) + ox;
+                        st.y = (win.top as f64) + 24.0 * scale;
+                        st.facing = if rng.gen_bool(0.5) { 1 } else { -1 };
+                    }
+                }
+                challenge_msg = format!(
+                    "我藏好啦！才不会告诉你我躲在「{}」边上露了一点{}呢——拖开窗口或点出来我就认输！",
+                    title_short,
+                    if part == "ear" { "耳尖" } else { "尾尖" }
+                );
+            } else {
+                // 回退模式：锚定在侧边任务栏上方，避免最大化窗底边贴死遮挡
+                let side = if rng.gen_bool(0.5) { 1i8 } else { -1i8 };
+                st.hide_hwnd = 0;
+                st.hide_origin_x = wa_l;
+                st.hide_origin_y = wa_b;
+                st.hide_side = side;
+                st.x = if side > 0 {
+                    (wa_r as f64) - 22.0 * scale
+                } else {
+                    (wa_l as f64) + 22.0 * scale
+                };
+                st.y = (wa_b as f64) - 56.0 * scale;
+                st.facing = if side > 0 { -1 } else { 1 };
+                challenge_msg = format!(
+                    "屏幕被你占满啦，我只好躲在{}边上偷露一点{}，快来揪我！",
+                    if side > 0 { "右" } else { "左" },
+                    if part == "ear" { "耳尖" } else { "尾尖" }
+                );
+            }
+            st.say(
+                if part == "ear" {
+                    "（偷偷把耳尖露在边上…）找不到我吧！"
+                } else {
+                    "（尾巴不小心露出来一点…）不准偷看！"
+                },
+                5,
+            );
+        }
+
+        if was_off {
+            let _ = app.emit("roamer-toggled", true);
+        }
+        Ok(challenge_msg)
     }
 }
 
@@ -363,21 +767,23 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                 false
             };
 
-            let (mood_str, bpm, is_dnd, is_jealous, is_listening) = {
+            let (mood_str, bpm, is_dnd, is_jealous) = {
                 let st = app.state::<AppState>();
                 let h = st.hormones.lock().unwrap();
-                let media_on = st.media.lock().unwrap().track.is_some()
-                    || app.get_webview_window("stage").is_some();
                 (
                     format!("{:?}", h.mood).to_lowercase(),
                     h.heart_rate_bpm(),
                     h.is_in_dnd(),
                     h.cortisol >= 66.0 || h.current_buff() == Some("lemon"),
-                    media_on,
                 )
             };
+            let is_listening = {
+                let st = app.state::<AppState>();
+                let has_track = st.media.lock().unwrap().track.is_some();
+                has_track || app.get_webview_window("stage").is_some()
+            };
 
-            if is_dnd {
+            if is_dnd || crate::desktop::is_boss_hidden() {
                 let mut hide_needed = false;
                 {
                     let mut st = ctrl.inner.lock().unwrap();
@@ -393,6 +799,50 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                 continue;
             }
 
+            // 先在锁外读取需扫描/查询的窗口句柄，杜绝持锁调用 EnumWindows / GetWindowRect 造成跨线程死锁
+            let (need_scan, cur_perch_hwnd, cur_hide_hwnd, cur_wall_hwnd, cur_mode) = {
+                let st = ctrl.inner.lock().unwrap();
+                (
+                    Instant::now() >= st.next_window_scan,
+                    st.perch_hwnd,
+                    st.hide_hwnd,
+                    st.wall_peek_hwnd,
+                    st.mode,
+                )
+            };
+            let scanned_windows = if need_scan {
+                Some(window_watch::list_perchable_windows())
+            } else {
+                None
+            };
+            let perch_rect = if matches!(cur_mode, RoamMode::Perch | RoamMode::LedgeHang)
+                && cur_perch_hwnd != 0
+            {
+                window_watch::get_window_rect_by_id(cur_perch_hwnd)
+            } else {
+                None
+            };
+            let hide_rect = if cur_mode == RoamMode::HideSeek && cur_hide_hwnd != 0 {
+                window_watch::get_window_rect_by_id(cur_hide_hwnd)
+            } else {
+                None
+            };
+            let wall_rect = if cur_mode == RoamMode::WallPeek && cur_wall_hwnd != 0 {
+                window_watch::get_window_rect_by_id(cur_wall_hwnd)
+            } else {
+                None
+            };
+
+            // 锁外读取 WASAPI 标量电平律动状态
+            let (audio_peak, audio_event) =
+                if let Some(am) = app.try_state::<crate::audio_meter::AudioMeterState>() {
+                    (am.latest_peak(), am.take_recent_event())
+                } else {
+                    (0.0, None)
+                };
+
+            let mut need_ledge_rescue_reward = false;
+            let mut need_hideseek_reward = false;
             let maybe_emit: Option<(i32, i32, bool, RoamerFrame, bool)>;
             {
                 let mut st = ctrl.inner.lock().unwrap();
@@ -411,8 +861,8 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     st.bubble = None;
                 }
 
-                if now >= st.next_window_scan {
-                    st.cached_windows = window_watch::list_perchable_windows();
+                if let Some(wins) = scanned_windows {
+                    st.cached_windows = wins;
                     st.next_window_scan = now + Duration::from_millis(650);
                 }
 
@@ -422,6 +872,13 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     st.y = wa_b as f64;
                     st.vx = 0.0;
                     st.vy = 0.0;
+                    st.ledge_danger = 0.0;
+                    st.hide_progress = 0.0;
+                    st.hide_revealed = false;
+                    st.peeking_part = None;
+                    st.falling_from_ledge = false;
+                    st.desktop_ball_active = false;
+                    st.yarn_active = false;
                 } else if st.mode == RoamMode::Sleep && !fullscreen && frame_count % 30 == 0 {
                     st.mode = RoamMode::Patrol;
                     st.mode_until = now + Duration::from_secs(8);
@@ -433,6 +890,46 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     st.mode = RoamMode::Jump;
                     st.vy = 30.0 * scale;
                 }
+
+                // 消费由 on_pet_click() 标记的悬崖托救统计
+                if st.ledge_pending_rescue_stat {
+                    st.ledge_pending_rescue_stat = false;
+                    need_ledge_rescue_reward = true;
+                }
+
+                // 响应 WASAPI 标量电平事件（beat_drop 小跳 / sudden_silence 定格气泡 / late_night_spike 炸毛捂耳）
+                if let Some(ev) = audio_event.as_deref() {
+                    match ev {
+                        "beat_drop" => {
+                            if matches!(st.mode, RoamMode::Patrol | RoamMode::Perch | RoamMode::Yarn) {
+                                st.beat_hop_until = now + Duration::from_millis(190);
+                            }
+                        }
+                        "sudden_silence" => {
+                            if !matches!(
+                                st.mode,
+                                RoamMode::Sleep | RoamMode::Dragged | RoamMode::HideSeek | RoamMode::LedgeHang
+                            ) && st.last_silence_bubble.elapsed() >= Duration::from_secs(30)
+                            {
+                                st.last_silence_bubble = now;
+                                st.say("（耳朵一竖）……怎么突然没声了？", 4);
+                            }
+                        }
+                        "late_night_spike" => {
+                            if !matches!(
+                                st.mode,
+                                RoamMode::Sleep | RoamMode::Dragged | RoamMode::HideSeek
+                            ) && st.last_spike_bubble.elapsed() >= Duration::from_secs(60)
+                            {
+                                st.last_spike_bubble = now;
+                                st.swing_deg = if st.facing >= 0 { -16.0 } else { 16.0 };
+                                st.say("（吓到炸毛捂耳）这么晚放这么大声干嘛！", 4);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let audio_beat_now = now < st.beat_hop_until;
 
                 // 偶尔叼一张纸条过来找你（至少间隔 9 分钟，且处于巡逻状态）
                 if !st.carrying_note
@@ -472,6 +969,10 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     }
                     RoamMode::Patrol => {
                         st.swing_deg *= 0.8;
+                        st.ledge_danger = 0.0;
+                        st.hide_progress = 0.0;
+                        st.hide_revealed = false;
+                        st.peeking_part = None;
                         let speed = if is_jealous { 96.0 } else { 62.0 } * scale;
                         if st.vx.abs() < 10.0 {
                             st.vx = (st.facing as f64) * speed;
@@ -500,48 +1001,91 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
 
                         if now >= st.mode_until {
                             let mut rng = rand::thread_rng();
-                            // 寻找下方可起跳的真实窗口标题栏
-                            let candidates: Vec<WindowRect> = st
-                                .cached_windows
-                                .iter()
-                                .filter(|w| {
-                                    (w.top as f64) >= (wa_t as f64) + 86.0 * scale
-                                        && (w.top as f64) <= (wa_b as f64) - 60.0 * scale
-                                })
-                                .cloned()
-                                .collect();
-                            if !candidates.is_empty() && rng.gen_bool(if is_listening { 0.72 } else { 0.55 }) {
-                                let music_win = if is_listening {
-                                    candidates.iter().find(|w| {
-                                        w.title.contains("声色舞台")
-                                            || w.title.to_lowercase().contains("folia")
-                                            || w.title.contains("音乐")
-                                            || w.title.contains("Spotify")
+                            // 高皮质醇/病娇偶发贴侧边框半脸偷瞄（WallPeek）
+                            if is_jealous
+                                && st.last_wall_peek.elapsed() >= Duration::from_secs(75)
+                                && rng.gen_bool(0.32)
+                            {
+                                let peek_cands: Vec<&WindowRect> = st
+                                    .cached_windows
+                                    .iter()
+                                    .filter(|w| {
+                                        (w.bottom - w.top) >= (180.0 * scale) as i32
+                                            && ((w.left - wa_l >= (56.0 * scale) as i32)
+                                                || (wa_r - w.right >= (56.0 * scale) as i32))
                                     })
+                                    .collect();
+                                if !peek_cands.is_empty() {
+                                    let target = peek_cands[rng.gen_range(0..peek_cands.len())];
+                                    let side = if target.left - wa_l >= (56.0 * scale) as i32 {
+                                        -1i8
+                                    } else {
+                                        1i8
+                                    };
+                                    st.wall_peek_hwnd = target.hwnd_id;
+                                    st.wall_peek_side = side;
+                                    st.wall_peek_ratio_y = rng.gen_range(0.30..0.55);
+                                    st.last_wall_peek = now;
+                                    st.mode = RoamMode::WallPeek;
+                                    st.mode_until = now + Duration::from_secs(rng.gen_range(5..9));
+                                    st.facing = if side < 0 { 1 } else { -1 };
+                                    st.say("（贴在边框后偷瞄半张脸）……不准看别的。", 4);
                                 } else {
-                                    None
-                                };
-                                let target = music_win.unwrap_or_else(|| &candidates[rng.gen_range(0..candidates.len())]);
-                                let tx = rng.gen_range(
-                                    (target.left as f64 + 60.0 * scale)
-                                        ..=((target.right as f64 - 60.0 * scale).max(target.left as f64 + 61.0 * scale)),
-                                );
-                                let ty = target.top as f64;
-                                let flight = 0.62;
-                                let g = 1850.0 * scale;
-                                st.vx = (tx - st.x) / flight;
-                                st.vy = (ty - st.y - 0.5 * g * flight * flight) / flight;
-                                st.facing = if st.vx >= 0.0 { 1 } else { -1 };
-                                st.perch_hwnd = target.hwnd_id;
-                                st.perch_offset_x = tx - (target.left as f64);
-                                st.mode = RoamMode::Jump;
-                            } else {
-                                // 随机换方向巡逻
-                                if rng.gen_bool(0.45) {
-                                    st.facing = -st.facing;
-                                    st.vx = (st.facing as f64) * speed;
+                                    st.mode_until = now + Duration::from_secs(rng.gen_range(5..10));
                                 }
-                                st.mode_until = now + Duration::from_secs(rng.gen_range(5..11));
+                            } else {
+                                // 寻找上方可起跳的真实窗口标题栏
+                                let candidates: Vec<WindowRect> = st
+                                    .cached_windows
+                                    .iter()
+                                    .filter(|w| {
+                                        (w.top as f64) >= (wa_t as f64) + 86.0 * scale
+                                            && (w.top as f64) <= (wa_b as f64) - 60.0 * scale
+                                    })
+                                    .cloned()
+                                    .collect();
+                                if !candidates.is_empty()
+                                    && rng.gen_bool(if is_listening { 0.72 } else { 0.55 })
+                                {
+                                    let music_win = if is_listening {
+                                        candidates.iter().find(|w| {
+                                            w.title.contains("声色舞台")
+                                                || w.title.to_lowercase().contains("folia")
+                                                || w.title.contains("音乐")
+                                                || w.title.contains("Spotify")
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    let target = music_win
+                                        .unwrap_or_else(|| &candidates[rng.gen_range(0..candidates.len())]);
+                                    let tx = rng.gen_range(
+                                        (target.left as f64 + 60.0 * scale)
+                                            ..=((target.right as f64 - 60.0 * scale)
+                                                .max(target.left as f64 + 61.0 * scale)),
+                                    );
+                                    let ty = target.top as f64;
+                                    let flight = 0.62;
+                                    let g = 1850.0 * scale;
+                                    st.vx = (tx - st.x) / flight;
+                                    st.vy = (ty - st.y - 0.5 * g * flight * flight) / flight;
+                                    st.facing = if st.vx >= 0.0 { 1 } else { -1 };
+                                    st.perch_hwnd = target.hwnd_id;
+                                    st.perch_offset_x = tx - (target.left as f64);
+                                    st.last_perch_x = target.left;
+                                    st.last_perch_y = target.top;
+                                    st.last_perch_vx = 0.0;
+                                    st.falling_from_ledge = false;
+                                    st.bounces_left = 0;
+                                    st.mode = RoamMode::Jump;
+                                } else {
+                                    // 随机换方向巡逻
+                                    if rng.gen_bool(0.45) {
+                                        st.facing = -st.facing;
+                                        st.vx = (st.facing as f64) * speed;
+                                    }
+                                    st.mode_until = now + Duration::from_secs(rng.gen_range(5..11));
+                                }
                             }
                         }
                     }
@@ -555,10 +1099,13 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                         squash_x = 0.92;
                         squash_y = 1.1;
 
-                        // 下落时优先检测目标或任意可见窗口标题栏
+                        // 下落时优先检测目标或任意下方可见窗口标题栏（坠落时避开刚摔落的同一扇窗）
                         if st.vy > 0.0 {
                             let mut landed: Option<(usize, i32, i32, f64)> = None;
                             for w in &st.cached_windows {
+                                if st.falling_from_ledge && w.hwnd_id == st.last_fall_from_hwnd {
+                                    continue;
+                                }
                                 let top = w.top as f64;
                                 if prev_y <= top + 14.0 * scale
                                     && st.y >= top
@@ -570,26 +1117,61 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                                 }
                             }
                             if let Some((hid, wl, wt, off_x)) = landed {
-                                st.mode = RoamMode::Perch;
-                                st.perch_hwnd = hid;
-                                st.perch_offset_x = off_x;
-                                st.last_perch_x = wl;
-                                st.last_perch_y = wt;
-                                st.y = wt as f64;
-                                st.vx = 0.0;
-                                st.vy = 0.0;
-                                st.mode_until = now + Duration::from_secs(rand::thread_rng().gen_range(12..26));
-                                squash_x = 1.16;
-                                squash_y = 0.84;
+                                if st.falling_from_ledge && st.bounces_left > 0 {
+                                    st.y = wt as f64;
+                                    st.vy = -(st.vy.abs() * 0.42).max(160.0 * scale);
+                                    st.vx *= 0.65;
+                                    st.bounces_left = st.bounces_left.saturating_sub(1);
+                                    squash_x = 1.24;
+                                    squash_y = 0.76;
+                                } else {
+                                    let was_fall = st.falling_from_ledge;
+                                    st.falling_from_ledge = false;
+                                    st.bounces_left = 0;
+                                    st.last_fall_from_hwnd = 0;
+                                    st.mode = RoamMode::Perch;
+                                    st.perch_hwnd = hid;
+                                    st.perch_offset_x = off_x;
+                                    st.last_perch_x = wl;
+                                    st.last_perch_y = wt;
+                                    st.last_perch_vx = 0.0;
+                                    st.y = wt as f64;
+                                    st.vx = 0.0;
+                                    st.vy = 0.0;
+                                    st.mode_until =
+                                        now + Duration::from_secs(rand::thread_rng().gen_range(12..26));
+                                    squash_x = 1.18;
+                                    squash_y = 0.82;
+                                    if was_fall {
+                                        st.say("（啪嗒弹了一下抖抖毛）…刚才那是战略性换窗台！", 4);
+                                    }
+                                }
                             } else if st.y >= wa_b as f64 {
-                                st.y = wa_b as f64;
-                                st.vx = (st.facing as f64) * 62.0 * scale;
-                                st.vy = 0.0;
-                                st.perch_hwnd = 0;
-                                st.mode = RoamMode::Patrol;
-                                st.mode_until = now + Duration::from_secs(rand::thread_rng().gen_range(6..12));
-                                squash_x = 1.18;
-                                squash_y = 0.82;
+                                if st.falling_from_ledge && st.bounces_left > 0 {
+                                    st.y = wa_b as f64;
+                                    st.vy = -(st.vy.abs() * 0.42).max(170.0 * scale);
+                                    st.vx *= 0.65;
+                                    st.bounces_left = st.bounces_left.saturating_sub(1);
+                                    squash_x = 1.26;
+                                    squash_y = 0.74;
+                                } else {
+                                    let was_fall = st.falling_from_ledge;
+                                    st.falling_from_ledge = false;
+                                    st.bounces_left = 0;
+                                    st.last_fall_from_hwnd = 0;
+                                    st.y = wa_b as f64;
+                                    st.vx = (st.facing as f64) * 62.0 * scale;
+                                    st.vy = 0.0;
+                                    st.perch_hwnd = 0;
+                                    st.mode = RoamMode::Patrol;
+                                    st.mode_until =
+                                        now + Duration::from_secs(rand::thread_rng().gen_range(6..12));
+                                    squash_x = 1.18;
+                                    squash_y = 0.82;
+                                    if was_fall {
+                                        st.say("呜…屁股摔痛了，你居然没接住我！", 4);
+                                    }
+                                }
                             }
                         }
                         let min_x = (wa_l as f64) + 50.0 * scale;
@@ -598,26 +1180,54 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     }
                     RoamMode::Perch => {
                         st.swing_deg *= 0.82;
-                        if let Some((wl, wt, wr, _wb)) = window_watch::get_window_rect_by_id(st.perch_hwnd) {
+                        st.ledge_danger = 0.0;
+                        if let Some((wl, wt, wr, _wb)) = perch_rect {
                             let dx = (wl - st.last_perch_x) as f64;
                             let dy = (wt - st.last_perch_y) as f64;
+                            let prev_vx = st.last_perch_vx;
+                            let win_vx = dx / dt;
+                            let dvx = win_vx - prev_vx;
                             let win_speed = (dx * dx + dy * dy).sqrt() / dt;
                             st.last_perch_x = wl;
                             st.last_perch_y = wt;
-                            let clamped_off = st
-                                .perch_offset_x
-                                .clamp(40.0 * scale, ((wr - wl) as f64 - 40.0 * scale).max(40.0 * scale));
+                            st.last_perch_vx = win_vx;
+
+                            let clamped_off = st.perch_offset_x.clamp(
+                                40.0 * scale,
+                                ((wr - wl) as f64 - 40.0 * scale).max(40.0 * scale),
+                            );
                             st.x = (wl as f64) + clamped_off;
                             st.y = wt as f64;
-                            if win_speed > 520.0 * scale && st.last_slip_bubble.elapsed() >= Duration::from_secs(7) {
+
+                            // 急刹突变检测：触发 2.5s 悬崖吊单杠（LedgeHang）
+                            let sudden_brake = dvx.abs() > 680.0 * scale
+                                && (prev_vx.abs() > 260.0 * scale || win_vx.abs() > 480.0 * scale);
+                            if (sudden_brake || win_speed > 980.0 * scale)
+                                && now >= st.ledge_cooldown_until
+                            {
+                                st.mode = RoamMode::LedgeHang;
+                                st.ledge_started_at = now;
+                                st.ledge_duration = Duration::from_millis(2500);
+                                st.ledge_danger = 0.02;
+                                st.swing_deg = if dvx >= 0.0 { -18.0 } else { 18.0 };
+                                st.y = (wt as f64) + 54.0 * scale;
+                                st.say("呜哇抓不住了！快把鼠标垫到我脚下托一把！", 3);
+                            } else if win_speed > 520.0 * scale
+                                && st.last_slip_bubble.elapsed() >= Duration::from_secs(7)
+                            {
                                 st.swing_deg = if dx >= 0.0 { -20.0 } else { 20.0 };
                                 st.last_slip_bubble = now;
                                 st.say("喂！慢点拖窗口，甩下去算你的！", 3);
-                            }
-                            if now >= st.mode_until || (wt as f64) < (wa_t as f64) + 46.0 * scale {
+                            } else if now >= st.mode_until || (wt as f64) < (wa_t as f64) + 46.0 * scale
+                            {
                                 st.mode = RoamMode::Jump;
                                 st.perch_hwnd = 0;
-                                st.vx = (if rand::thread_rng().gen_bool(0.5) { 1.0 } else { -1.0 }) * 140.0 * scale;
+                                st.vx = (if rand::thread_rng().gen_bool(0.5) {
+                                    1.0
+                                } else {
+                                    -1.0
+                                }) * 140.0
+                                    * scale;
                                 st.vy = -260.0 * scale;
                             }
                         } else {
@@ -627,8 +1237,185 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                             st.vy = -120.0 * scale;
                         }
                     }
+                    RoamMode::LedgeHang => {
+                        let elapsed = now.duration_since(st.ledge_started_at);
+                        let prog = (elapsed.as_secs_f32() / st.ledge_duration.as_secs_f32())
+                            .clamp(0.0, 1.0);
+                        st.ledge_danger = prog;
+                        let wiggle = (frame_count as f32 * 0.95).sin() * (8.0 + prog * 10.0);
+                        st.swing_deg = wiggle;
+                        squash_x = 0.90;
+                        squash_y = 1.12;
+
+                        if let Some((wl, wt, wr, _wb)) = perch_rect {
+                            st.last_perch_x = wl;
+                            st.last_perch_y = wt;
+                            let clamped_off = st.perch_offset_x.clamp(
+                                40.0 * scale,
+                                ((wr - wl) as f64 - 40.0 * scale).max(40.0 * scale),
+                            );
+                            st.x = (wl as f64) + clamped_off;
+                            st.y = (wt as f64) + 54.0 * scale;
+
+                            // 光标凑到脚下托住（x±64px, y∈[pet_bottom-20, pet_bottom+72]）
+                            let pet_bottom = st.y;
+                            let rescued = cursor.map_or(false, |(cx, cy)| {
+                                ((cx as f64) - st.x).abs() <= 64.0 * scale
+                                    && (cy as f64) >= pet_bottom - 20.0 * scale
+                                    && (cy as f64) <= pet_bottom + 72.0 * scale
+                            });
+                            if rescued {
+                                st.mode = RoamMode::Perch;
+                                st.y = wt as f64;
+                                st.vx = 0.0;
+                                st.vy = 0.0;
+                                st.last_perch_vx = 0.0;
+                                st.ledge_danger = 0.0;
+                                st.swing_deg = 0.0;
+                                st.mode_until = now + Duration::from_secs(12);
+                                st.ledge_cooldown_until = now + Duration::from_secs(8);
+                                need_ledge_rescue_reward = true;
+                                squash_x = 1.16;
+                                squash_y = 0.84;
+                                let rescue_lines = [
+                                    "（耳根瞬间红透）谁、谁要你托了！我自己爬得上来！",
+                                    "哼…算你手脚还算快，这次就勉强记你一功。",
+                                    "（紧紧抱住鼠标边沿又迅速松开）…手心有点暖。",
+                                ];
+                                let pick =
+                                    rescue_lines[rand::thread_rng().gen_range(0..rescue_lines.len())];
+                                st.say(pick, 4);
+                            } else if elapsed >= st.ledge_duration {
+                                // 没托住 -> 多级坠落并弹跳到下方另一扇窗口标题栏或任务栏
+                                st.last_fall_from_hwnd = st.perch_hwnd;
+                                st.perch_hwnd = 0;
+                                st.falling_from_ledge = true;
+                                st.bounces_left = 1;
+                                st.ledge_danger = 0.0;
+                                st.ledge_cooldown_until = now + Duration::from_secs(6);
+                                st.mode = RoamMode::Jump;
+                                st.vx = if st.facing >= 0 { 42.0 } else { -42.0 } * scale;
+                                st.vy = 110.0 * scale;
+                                st.say("呀啊啊——要掉下去了——！", 3);
+                            }
+                        } else {
+                            // 窗口被关闭/最小化 -> 直接坠落
+                            st.last_fall_from_hwnd = st.perch_hwnd;
+                            st.perch_hwnd = 0;
+                            st.falling_from_ledge = true;
+                            st.bounces_left = 1;
+                            st.ledge_danger = 0.0;
+                            st.mode = RoamMode::Jump;
+                            st.vy = 80.0 * scale;
+                        }
+                    }
+                    RoamMode::WallPeek => {
+                        st.swing_deg = (frame_count as f32 * 0.12).sin() * 2.5;
+                        st.ledge_danger = 0.0;
+                        if let Some((wl, wt, wr, wb)) = wall_rect {
+                            let wh = (wb - wt).max(120) as f64;
+                            st.y = (wt as f64) + (wh * st.wall_peek_ratio_y).clamp(72.0 * scale, wh - 24.0 * scale);
+                            if st.wall_peek_side < 0 {
+                                st.x = (wl as f64) - 24.0 * scale;
+                                st.facing = 1;
+                            } else {
+                                st.x = (wr as f64) + 24.0 * scale;
+                                st.facing = -1;
+                            }
+                            if now >= st.mode_until {
+                                st.wall_peek_hwnd = 0;
+                                st.mode = RoamMode::Jump;
+                                st.vy = -210.0 * scale;
+                                st.vx = (st.wall_peek_side as f64) * 90.0 * scale;
+                            }
+                        } else {
+                            st.wall_peek_hwnd = 0;
+                            st.mode = RoamMode::Patrol;
+                            st.y = wa_b as f64;
+                            st.mode_until = now + Duration::from_secs(7);
+                        }
+                    }
+                    RoamMode::HideSeek => {
+                        st.ledge_danger = 0.0;
+                        if st.hide_revealed {
+                            st.swing_deg = (frame_count as f32 * 0.8).sin() * 5.0;
+                            squash_x = 1.06;
+                            squash_y = 0.94;
+                            if st.hide_pending_reward {
+                                st.hide_pending_reward = false;
+                                need_hideseek_reward = true;
+                            }
+                            if now >= st.hide_reveal_until {
+                                st.mode = RoamMode::Jump;
+                                st.hide_hwnd = 0;
+                                st.hide_revealed = false;
+                                st.hide_progress = 0.0;
+                                st.peeking_part = None;
+                                st.vy = -240.0 * scale;
+                                st.vx = if st.facing >= 0 { -60.0 } else { 60.0 } * scale;
+                            }
+                        } else {
+                            let elapsed = now.duration_since(st.hide_started_at);
+                            st.hide_progress = (elapsed.as_secs_f32()
+                                / st.hide_duration.as_secs_f32())
+                            .clamp(0.0, 1.0);
+                            st.swing_deg = (frame_count as f32 * 0.22).sin() * 3.0;
+
+                            if st.hide_hwnd != 0 {
+                                if let Some((wl, wt, wr, _wb)) = hide_rect {
+                                    match st.hide_side {
+                                        -1 => {
+                                            st.x = (wl as f64) - 24.0 * scale;
+                                            st.y = (wt as f64) + st.hide_anchor_offset_y;
+                                        }
+                                        1 => {
+                                            st.x = (wr as f64) + 24.0 * scale;
+                                            st.y = (wt as f64) + st.hide_anchor_offset_y;
+                                        }
+                                        _ => {
+                                            st.x = (wl as f64) + st.hide_anchor_offset_x;
+                                            st.y = (wt as f64) + 24.0 * scale;
+                                        }
+                                    }
+                                    let moved = (((wl - st.hide_origin_x) as f64).powi(2)
+                                        + ((wt - st.hide_origin_y) as f64).powi(2))
+                                    .sqrt();
+                                    if moved >= 48.0 * scale {
+                                        st.hide_revealed = true;
+                                        st.hide_pending_reward = false;
+                                        st.hide_reveal_until = now + Duration::from_secs(4);
+                                        st.hide_progress = 1.0;
+                                        need_hideseek_reward = true;
+                                        squash_x = 0.88;
+                                        squash_y = 1.16;
+                                    }
+                                } else {
+                                    // 窗口被最小化或关闭 -> 立刻被掀出来！
+                                    st.hide_revealed = true;
+                                    st.hide_pending_reward = false;
+                                    st.hide_reveal_until = now + Duration::from_secs(4);
+                                    st.hide_progress = 1.0;
+                                    need_hideseek_reward = true;
+                                    squash_x = 0.88;
+                                    squash_y = 1.16;
+                                }
+                            }
+
+                            if !st.hide_revealed && elapsed >= st.hide_duration {
+                                // 超时未发现，自己委屈溜出（不计胜场）
+                                st.mode = RoamMode::Patrol;
+                                st.hide_hwnd = 0;
+                                st.hide_progress = 0.0;
+                                st.peeking_part = None;
+                                st.y = wa_b as f64;
+                                st.mode_until = now + Duration::from_secs(8);
+                                st.say("（垂着耳朵自己溜出来）哼，你根本没认真找我…", 4);
+                            }
+                        }
+                    }
                     RoamMode::Sleep => {
                         st.swing_deg = 0.0;
+                        st.ledge_danger = 0.0;
                     }
                     RoamMode::Runaway => {
                         st.swing_deg *= 0.8;
@@ -681,30 +1468,36 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                         let max_x = (wa_r as f64) - 64.0 * scale;
                         let floor_y = (wa_b as f64) - 14.0 * scale;
 
-                        // 毛线球弹跳物理
-                        st.yarn_vy += 1380.0 * scale * dt;
-                        st.yarn_world_x += st.yarn_vx * dt;
-                        st.yarn_world_y += st.yarn_vy * dt;
-                        st.yarn_vx *= 0.992;
-                        if st.yarn_world_x <= min_x {
-                            st.yarn_world_x = min_x;
-                            st.yarn_vx = st.yarn_vx.abs().max(110.0 * scale) * 0.85;
-                        } else if st.yarn_world_x >= max_x {
-                            st.yarn_world_x = max_x;
-                            st.yarn_vx = -st.yarn_vx.abs().max(110.0 * scale) * 0.85;
-                        }
-                        if st.yarn_world_y >= floor_y {
-                            st.yarn_world_y = floor_y;
-                            if st.yarn_vy.abs() > 75.0 * scale {
-                                st.yarn_vy = -st.yarn_vy.abs() * 0.74;
-                            } else {
-                                st.yarn_vy = 0.0;
+                        if !st.desktop_ball_active {
+                            // 毛线球弹跳物理（仅内置 throw_yarn_ball 模式运行；desktop_ball 由 layered_fx 驱动）
+                            st.yarn_vy += 1380.0 * scale * dt;
+                            st.yarn_world_x += st.yarn_vx * dt;
+                            st.yarn_world_y += st.yarn_vy * dt;
+                            st.yarn_vx *= 0.992;
+                            if st.yarn_world_x <= min_x {
+                                st.yarn_world_x = min_x;
+                                st.yarn_vx = st.yarn_vx.abs().max(110.0 * scale) * 0.85;
+                            } else if st.yarn_world_x >= max_x {
+                                st.yarn_world_x = max_x;
+                                st.yarn_vx = -st.yarn_vx.abs().max(110.0 * scale) * 0.85;
+                            }
+                            if st.yarn_world_y >= floor_y {
+                                st.yarn_world_y = floor_y;
+                                if st.yarn_vy.abs() > 75.0 * scale {
+                                    st.yarn_vy = -st.yarn_vy.abs() * 0.74;
+                                } else {
+                                    st.yarn_vy = 0.0;
+                                }
                             }
                         }
 
                         // 小狗兴奋追球并扑拍
                         let diff = st.yarn_world_x - st.x;
-                        let chase_speed = 152.0 * scale;
+                        let chase_speed = if st.desktop_ball_active {
+                            184.0 * scale
+                        } else {
+                            152.0 * scale
+                        };
                         if diff.abs() > 14.0 * scale {
                             st.facing = if diff >= 0.0 { 1 } else { -1 };
                             st.vx = (st.facing as f64) * chase_speed;
@@ -715,7 +1508,10 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                                 st.paw_seq = st.paw_seq.wrapping_add(1);
                             }
                         }
-                        if diff.abs() <= 40.0 * scale && st.yarn_world_y >= floor_y - 36.0 * scale {
+                        if !st.desktop_ball_active
+                            && diff.abs() <= 40.0 * scale
+                            && st.yarn_world_y >= floor_y - 36.0 * scale
+                        {
                             let mut rng = rand::thread_rng();
                             let kick_dir = if st.x > (min_x + max_x) * 0.72 {
                                 -1.0
@@ -737,12 +1533,24 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                         }
 
                         if now >= st.mode_until {
+                            let was_desktop_ball = st.desktop_ball_active;
                             st.yarn_active = false;
+                            st.desktop_ball_active = false;
                             st.mode = RoamMode::Patrol;
                             st.mode_until = now + Duration::from_secs(9);
-                            st.say("呼…玩累了，勉强陪你继续干活。", 4);
+                            if !was_desktop_ball {
+                                st.say("呼…玩累了，勉强陪你继续干活。", 4);
+                            }
                         }
                     }
+                }
+
+                // 踩点小跳叠加弹性形变
+                if audio_beat_now
+                    && matches!(st.mode, RoamMode::Patrol | RoamMode::Perch | RoamMode::Yarn)
+                {
+                    squash_x *= 0.92;
+                    squash_y *= 1.11;
                 }
 
                 let wx = (st.x - foot_x_px).round() as i32;
@@ -761,15 +1569,36 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     (0.0, 0.0)
                 };
 
-                // 仅在小狗身体圆形热区（含气泡/纸团）内允许鼠标交互，其余 100% 穿透
+                // 仅在小狗身体圆形热区（含气泡/纸团）内允许鼠标交互；捉迷藏未揭晓时仅在露出的 32% 耳/尾热区可点，绝不挡住操作原窗
                 let in_hit = if st.drag_grabbed {
                     true
                 } else if let Some((cx, cy)) = cursor {
                     let bx = (cx as f64) - st.x;
                     let by = (cy as f64) - (st.y - 48.0 * scale);
-                    let in_body = (bx * bx + by * by) <= (58.0 * scale).powi(2);
-                    let in_note = st.carrying_note && bx.abs() <= 76.0 * scale && by.abs() <= 54.0 * scale;
-                    in_body || in_note
+                    if st.mode == RoamMode::HideSeek && !st.hide_revealed {
+                        let peek_shift_x = match st.hide_side {
+                            -1 => -10.0 * scale,
+                            1 => 10.0 * scale,
+                            _ => 0.0,
+                        };
+                        let peek_shift_y = if st.peeking_part.as_deref() == Some("ear") {
+                            -18.0 * scale
+                        } else {
+                            12.0 * scale
+                        };
+                        let px = bx - peek_shift_x;
+                        let py = by - peek_shift_y;
+                        (px * px + py * py) <= (36.0 * scale).powi(2)
+                    } else if st.mode == RoamMode::WallPeek {
+                        let px = bx;
+                        let py = by;
+                        (px * px + py * py) <= (40.0 * scale).powi(2)
+                    } else {
+                        let in_body = (bx * bx + by * by) <= (58.0 * scale).powi(2);
+                        let in_note =
+                            st.carrying_note && bx.abs() <= 76.0 * scale && by.abs() <= 54.0 * scale;
+                        in_body || in_note
+                    }
                 } else {
                     false
                 };
@@ -816,8 +1645,40 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     bundle: st.mode == RoamMode::Runaway,
                     yarn_x,
                     yarn_y,
+                    peeking_part: st.peeking_part.clone(),
+                    hide_progress: st.hide_progress,
+                    hide_revealed: st.hide_revealed,
+                    ledge_danger: st.ledge_danger,
+                    audio_beat: audio_beat_now,
+                    audio_peak,
                 };
                 maybe_emit = Some((wx, wy, ignore_changed, frame, need_show));
+            }
+
+            // 锁外持久化战绩、读取 PrebakeStore 安全奖励句并发射事件（绝不持 ctrl.inner 锁）
+            if need_ledge_rescue_reward {
+                record_roamer_stat(&app, true, false);
+                let _ = app.emit(
+                    "polaroid-ready-hint",
+                    serde_json::json!({
+                        "reason": "ledge_rescue",
+                        "caption": "差点从窗台摔下去，还好被你用光标接住了。",
+                        "os_line": "刚才是故意的吗…才没有，只是被你托住的那一下有点心慌。"
+                    }),
+                );
+            }
+            if need_hideseek_reward {
+                record_roamer_stat(&app, false, true);
+                let (caption, os_line) = pick_hideseek_reward(&app);
+                ctrl.say_line(&caption, 5);
+                let _ = app.emit(
+                    "polaroid-ready-hint",
+                    serde_json::json!({
+                        "reason": "hideseek",
+                        "caption": caption,
+                        "os_line": os_line
+                    }),
+                );
             }
 
             if let Some((wx, wy, ignore_changed, frame, need_show)) = maybe_emit {

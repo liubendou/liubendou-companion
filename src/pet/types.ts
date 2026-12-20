@@ -1,3 +1,5 @@
+import type { PendantId } from "./accessories";
+
 export type MoodKey = "tsundere" | "yandere" | "shy" | "pout" | "happy" | "sleepy";
 
 export type PetHitArea = "head" | "cheek" | "poke_spam";
@@ -23,6 +25,11 @@ export interface PetVisualState {
   bubbleText?: string;
   heartRate?: number;
   activeBuff?: string | null;
+  pendant?: PendantId;
+  coldWarLock?: number;
+  cortisol?: number;
+  beatAccent?: string;
+  frostEnabled?: boolean;
 }
 
 /**

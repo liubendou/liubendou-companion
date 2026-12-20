@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Music2, Sparkles, X } from "lucide-react";
 import { useTauriEvents } from "../lib/useTauriEvents";
+import type { AudioMeterPulse } from "../lib/v10Types";
 
 interface IslandEvent {
   seq: number;
@@ -10,6 +11,13 @@ interface IslandEvent {
   body: string;
   accent: string;
   duration_ms: number;
+}
+
+interface HideSeekBanner {
+  title: string;
+  body: string;
+  progress: number;
+  revealed: boolean;
 }
 
 interface IslandSnapshot {
@@ -32,7 +40,12 @@ const DynamicIslandOverlay: React.FC = () => {
   const [hovered, setHovered] = useState(false);
   const [earsPeeking, setEarsPeeking] = useState(false);
   const [activeEvent, setActiveEvent] = useState<IslandEvent | null>(null);
+  const [audioPeak, setAudioPeak] = useState(0);
+  const [audioBeat, setAudioBeat] = useState(false);
+  const [docHidden, setDocHidden] = useState(false);
+  const [hideSeek, setHideSeek] = useState<HideSeekBanner | null>(null);
   const eventTimerRef = useRef<number | null>(null);
+  const audioDecayRef = useRef<number | null>(null);
   const lastSeqRef = useRef<number>(0);
   const localIdRef = useRef<number>(0);
 
@@ -80,6 +93,66 @@ const DynamicIslandOverlay: React.FC = () => {
       "island-event": (ev) => {
         const p = ev.payload as IslandEvent;
         showTempEvent(p, p.seq || 0);
+      },
+      "island-notify": (ev) => {
+        const p = ev.payload as Partial<IslandEvent> & {
+          kind?: string;
+          progress?: number;
+          revealed?: boolean;
+        };
+        if (p.kind === "hide_seek") {
+          setHideSeek({
+            title: p.title || "捉迷藏战书",
+            body: p.body || "抓到藏在窗边的我！",
+            progress: Math.max(0, Math.min(1, p.progress ?? 0)),
+            revealed: Boolean(p.revealed),
+          });
+          return;
+        }
+        if (p.title || p.body) {
+          showTempEvent({
+            seq: 0,
+            icon: p.icon || "✨",
+            title: p.title || "六本豆",
+            body: p.body || "",
+            accent: p.accent || "#fb7185",
+            duration_ms: p.duration_ms || 4800,
+          });
+        }
+      },
+      "roamer-frame": (ev) => {
+        const f = ev.payload as {
+          state?: string;
+          mode?: string;
+          hide_progress?: number;
+          hide_revealed?: boolean;
+          peeking_part?: "ear" | "tail" | null;
+        };
+        const activeMode = f.mode || f.state;
+        if (activeMode === "hide_seek") {
+          const partLabel = f.peeking_part === "tail" ? "尾巴尖" : "耳朵尖";
+          setHideSeek({
+            title: f.hide_revealed ? "呀，被你抓到了！" : "捉迷藏战书",
+            body: f.hide_revealed
+              ? "不准盯着我的脸笑…"
+              : `只露出了一点${partLabel}，快点我！`,
+            progress: Math.max(0, Math.min(1, f.hide_progress ?? 0)),
+            revealed: Boolean(f.hide_revealed),
+          });
+        } else {
+          setHideSeek((cur) => (cur ? null : cur));
+        }
+      },
+      "audio-meter-pulse": (ev) => {
+        const p = ev.payload as AudioMeterPulse;
+        const clamped = Math.max(0, Math.min(1, p.peak || 0));
+        setAudioPeak(clamped);
+        setAudioBeat(Boolean(p.beat));
+        if (audioDecayRef.current) window.clearTimeout(audioDecayRef.current);
+        audioDecayRef.current = window.setTimeout(() => {
+          setAudioPeak(0);
+          setAudioBeat(false);
+        }, 900);
       },
       "dream-created": (ev) => {
         const p = ev.payload as { title?: string };
@@ -141,7 +214,24 @@ const DynamicIslandOverlay: React.FC = () => {
     };
   }, []);
 
-  const expanded = hovered || Boolean(activeEvent);
+  useEffect(() => {
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      if (audioDecayRef.current) window.clearTimeout(audioDecayRef.current);
+    };
+  }, []);
+
+  const expanded = hovered || Boolean(activeEvent) || Boolean(hideSeek);
+  const showSpectrum = !docHidden && audioPeak > 0.04;
+  const barScales = showSpectrum
+    ? [
+        Math.max(0.22, Math.min(1, audioPeak * (audioBeat ? 1.15 : 0.72))),
+        Math.max(0.32, Math.min(1, audioPeak * (audioBeat ? 1.35 : 0.98))),
+        Math.max(0.2, Math.min(1, audioPeak * (audioBeat ? 1.05 : 0.62))),
+      ]
+    : [0, 0, 0];
 
   // 同步调整窗口尺寸：平时缩成极窄胶囊，绝不遮挡最大化浏览器标签栏
   useEffect(() => {
@@ -257,100 +347,169 @@ const DynamicIslandOverlay: React.FC = () => {
           )}
         </AnimatePresence>
 
-        {/* 黑曜琥珀灵动岛胶囊 */}
-        <motion.div
-          layout
-          transition={{ type: "spring", stiffness: 380, damping: 30 }}
-          className={`relative z-10 flex items-center overflow-hidden border bg-[#0c0814]/92 text-rose-50 shadow-[0_8px_28px_rgba(0,0,0,0.68),0_0_16px_rgba(244,63,94,0.18)] backdrop-blur-xl ${
-            expanded
-              ? "w-[338px] rounded-[24px] border-amber-200/35 px-3 py-2"
-              : "h-[28px] w-[174px] rounded-full border-amber-200/25 px-2.5"
-          }`}
-        >
-          {!expanded ? (
-            <div className="flex w-full items-center justify-between gap-2 text-[10.5px]">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full animate-pulse ${dotColor}`} />
-                <span className="truncate font-medium text-amber-50/95">
-                  {cleanTrack ? cleanTrack : "六本豆 · 在线"}
-                </span>
-              </div>
-              {cleanTrack ? (
-                <Music2 className="h-3 w-3 shrink-0 text-amber-300" />
-              ) : (
-                <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-rose-200/80">
-                  {bpm}
-                </span>
-              )}
-            </div>
-          ) : activeEvent ? (
-            <div className="flex w-full items-center gap-2.5">
-              <div
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/5 text-[16px]"
-                style={{ boxShadow: `0 0 12px ${activeEvent.accent}55` }}
-              >
-                {activeEvent.icon}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[11px] font-semibold text-amber-100">
-                  {activeEvent.title}
-                </div>
-                <div className="line-clamp-2 text-[10px] leading-snug text-rose-100/85">
-                  {activeEvent.body}
-                </div>
-              </div>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setActiveEvent(null);
-                }}
-                className="shrink-0 cursor-pointer rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-                title="收起提示"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex w-full items-center gap-2.5">
-              <img
-                src={`./pets/maltese/${
-                  ["happy", "pout", "shy", "sleepy", "tsundere", "yandere"].includes(mood)
-                    ? mood
-                    : "tsundere"
-                }.webp`}
-                alt="六本豆"
-                className="h-9 w-9 shrink-0 rounded-full border border-amber-200/35 bg-[#1a1024] object-contain p-0.5"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-50">
-                  <span>六本豆</span>
-                  <span className="rounded-full bg-rose-500/20 px-1.5 py-0 text-[9px] text-rose-200">
-                    ♥ {bpm}
-                  </span>
-                </div>
-                <div className="truncate text-[10px] text-zinc-300">
-                  {cleanTrack
-                    ? `${stagePlaying ? "播放中" : "正在听"}：${cleanTrack}`
-                    : "点我立刻回主窗 · Ctrl+Shift+H 隐身"}
-                </div>
-              </div>
-              <button
-                onClick={(e) => void handleOpenStage(e)}
-                title="打开声色歌词舞台"
-                className="shrink-0 cursor-pointer rounded-full border border-amber-200/30 bg-amber-400/15 p-1.5 text-amber-200 hover:bg-amber-400/25"
-              >
-                {cleanTrack ? <Music2 className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                onClick={(e) => void handleCloseIsland(e)}
-                title="关闭灵动岛"
-                className="shrink-0 cursor-pointer rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+        {/* 黑曜琥珀灵动岛胶囊 + 两侧极细音频微频谱 */}
+        <div className="relative z-10 flex items-center gap-1.5">
+          {showSpectrum && (
+            <div aria-hidden className="pointer-events-none flex h-4 items-center gap-[2px]">
+              {barScales.map((s, i) => (
+                <span
+                  key={`l-${i}`}
+                  style={{
+                    transform: `scaleY(${s.toFixed(3)})`,
+                    transformOrigin: "center",
+                  }}
+                  className="h-3.5 w-[2px] rounded-full bg-gradient-to-t from-rose-400 to-amber-200 transition-transform duration-100"
+                />
+              ))}
             </div>
           )}
-        </motion.div>
+
+          <motion.div
+            layout
+            transition={{ type: "spring", stiffness: 380, damping: 30 }}
+            className={`relative z-10 flex items-center overflow-hidden border bg-[#0c0814]/92 text-rose-50 shadow-[0_8px_28px_rgba(0,0,0,0.68),0_0_16px_rgba(244,63,94,0.18)] backdrop-blur-xl ${
+              expanded
+                ? "w-[338px] rounded-[24px] border-amber-200/35 px-3 py-2"
+                : "h-[28px] w-[174px] rounded-full border-amber-200/25 px-2.5"
+            }`}
+          >
+            {!expanded ? (
+              <div className="flex w-full items-center justify-between gap-2 text-[10.5px]">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full animate-pulse ${dotColor}`} />
+                  <span className="truncate font-medium text-amber-50/95">
+                    {cleanTrack ? cleanTrack : "六本豆 · 在线"}
+                  </span>
+                </div>
+                {cleanTrack ? (
+                  <Music2 className="h-3 w-3 shrink-0 text-amber-300" />
+                ) : (
+                  <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-rose-200/80">
+                    {bpm}
+                  </span>
+                )}
+              </div>
+            ) : hideSeek ? (
+              <div className="flex w-full flex-col gap-1.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-rose-300/35 bg-rose-500/15 text-[16px]">
+                    {hideSeek.revealed ? "😳" : "🐾"}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[11px] font-semibold text-amber-100">
+                      {hideSeek.title}
+                    </div>
+                    <div className="truncate text-[10px] text-rose-100/85">
+                      {hideSeek.body}
+                    </div>
+                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setHideSeek(null);
+                    }}
+                    className="shrink-0 cursor-pointer rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                    title="收起提示"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                {!hideSeek.revealed && (
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      style={{
+                        transform: `scaleX(${Math.max(0, Math.min(1, hideSeek.progress))})`,
+                        transformOrigin: "left",
+                      }}
+                      className="h-full w-full bg-gradient-to-r from-amber-200 via-rose-400 to-rose-600 transition-transform duration-100"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : activeEvent ? (
+              <div className="flex w-full items-center gap-2.5">
+                <div
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/5 text-[16px]"
+                  style={{ boxShadow: `0 0 12px ${activeEvent.accent}55` }}
+                >
+                  {activeEvent.icon}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[11px] font-semibold text-amber-100">
+                    {activeEvent.title}
+                  </div>
+                  <div className="line-clamp-2 text-[10px] leading-snug text-rose-100/85">
+                    {activeEvent.body}
+                  </div>
+                </div>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveEvent(null);
+                  }}
+                  className="shrink-0 cursor-pointer rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                  title="收起提示"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex w-full items-center gap-2.5">
+                <img
+                  src={`./pets/maltese/${
+                    ["happy", "pout", "shy", "sleepy", "tsundere", "yandere"].includes(mood)
+                      ? mood
+                      : "tsundere"
+                  }.webp`}
+                  alt="六本豆"
+                  className="h-9 w-9 shrink-0 rounded-full border border-amber-200/35 bg-[#1a1024] object-contain p-0.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-50">
+                    <span>六本豆</span>
+                    <span className="rounded-full bg-rose-500/20 px-1.5 py-0 text-[9px] text-rose-200">
+                      ♥ {bpm}
+                    </span>
+                  </div>
+                  <div className="truncate text-[10px] text-zinc-300">
+                    {cleanTrack
+                      ? `${stagePlaying ? "播放中" : "正在听"}：${cleanTrack}`
+                      : "点我立刻回主窗 · Ctrl+Shift+H 隐身"}
+                  </div>
+                </div>
+                <button
+                  onClick={(e) => void handleOpenStage(e)}
+                  title="打开声色歌词舞台"
+                  className="shrink-0 cursor-pointer rounded-full border border-amber-200/30 bg-amber-400/15 p-1.5 text-amber-200 hover:bg-amber-400/25"
+                >
+                  {cleanTrack ? <Music2 className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  onClick={(e) => void handleCloseIsland(e)}
+                  title="关闭灵动岛"
+                  className="shrink-0 cursor-pointer rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </motion.div>
+
+          {showSpectrum && (
+            <div aria-hidden className="pointer-events-none flex h-4 items-center gap-[2px]">
+              {[...barScales].reverse().map((s, i) => (
+                <span
+                  key={`r-${i}`}
+                  style={{
+                    transform: `scaleY(${s.toFixed(3)})`,
+                    transformOrigin: "center",
+                  }}
+                  className="h-3.5 w-[2px] rounded-full bg-gradient-to-t from-amber-300 to-rose-400 transition-transform duration-100"
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,23 +1,33 @@
+pub mod audio_meter;
+pub mod brain;
 pub mod crypto;
 pub mod desktop;
+pub mod diag;
 pub mod dream;
 pub mod emotion;
+pub mod layered_fx;
 pub mod llm;
 pub mod memory;
 pub mod memory_v7;
+pub mod memory_v10;
 pub mod music;
 pub mod persona;
+pub mod prebake;
 pub mod roamer;
 pub mod secrets_36;
 pub mod sidecar;
+pub mod story_arc;
+pub mod studio_commands;
 pub mod sync;
 pub mod updater;
 pub mod v7_commands;
+pub mod vision;
+pub mod weekly_report;
 pub mod window_watch;
+pub mod winmgr;
 
 use chrono::{DateTime, Local, Timelike, Utc};
 use rand::Rng;
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
@@ -159,13 +169,15 @@ pub struct FourthWallState {
 
 pub struct AppState {
     pub hormones: Mutex<HormoneState>,
-    pub llm_cfg: Mutex<LlmConfig>,
     pub db: Mutex<MemoryStore>,
     pub engine: Arc<EmbeddedLlmManager>,
     pub media: Mutex<MediaTracker>,
     pub fourth_wall: Mutex<FourthWallState>,
+    pub prebake: Mutex<prebake::PrebakeStore>,
     pub roamer: Arc<roamer::RoamerController>,
+    pub layered_fx: layered_fx::LayeredFxController,
     pub dream_busy: Arc<AtomicBool>,
+    pub chat_lock: tokio::sync::Mutex<()>,
 }
 
 #[derive(Serialize)]
@@ -193,6 +205,7 @@ pub struct InitPayload {
     pub pending_repair_apology: Option<String>,
     pub app_version: String,
     pub channel: String,
+    pub brain_label: String,
 }
 
 #[derive(Serialize)]
@@ -224,6 +237,9 @@ pub struct ReplyPayload {
     pub reminder_saved: Option<String>,
     pub trust_base: f32,
     pub repair_count: u32,
+    pub brain_used: String,
+    pub aborted: bool,
+    pub streamed: bool,
 }
 
 fn event_str(ev: InterrogationEvent) -> &'static str {
@@ -236,6 +252,9 @@ fn event_str(ev: InterrogationEvent) -> &'static str {
 }
 
 pub(crate) fn show_peek_window(app: &tauri::AppHandle, payload: &PeekPayload) {
+    if desktop::is_boss_hidden() || window_watch::is_fullscreen_app_active() {
+        return;
+    }
     if let Some(win) = app.get_webview_window("peek") {
         if let Ok(Some(mon)) = win.primary_monitor() {
             let scale = mon.scale_factor().max(1.0);
@@ -268,6 +287,9 @@ pub(crate) fn trigger_peek_line(app: &tauri::AppHandle, line: &str, mood: &str) 
 }
 
 fn show_note_window(app: &tauri::AppHandle, note: &StickyNote) {
+    if desktop::is_boss_hidden() || window_watch::is_fullscreen_app_active() {
+        return;
+    }
     if let Some(win) = app.get_webview_window("note") {
         if let Ok(Some(mon)) = win.primary_monitor() {
             let scale = mon.scale_factor().max(1.0);
@@ -284,6 +306,8 @@ fn show_note_window(app: &tauri::AppHandle, note: &StickyNote) {
 
 #[tauri::command]
 fn get_status(state: State<'_, AppState>) -> InitPayload {
+    let raw_playing = window_watch::get_now_playing();
+    let (media_snap, _, _) = state.media.lock().unwrap().update(raw_playing);
     let mut h = state.hormones.lock().unwrap();
     h.tick();
     let reunited = h.restored_from_archive;
@@ -291,21 +315,27 @@ fn get_status(state: State<'_, AppState>) -> InitPayload {
     let interr = h.interrogation_left;
     let block_sec = h.fake_block_remaining_sec();
     let fw_enabled = h.fourth_wall_enabled;
+    let h_clone = h.clone();
+    drop(h);
+
     let db = state.db.lock().unwrap();
-    let _ = db.save_hormones(&h);
+    let _ = db.save_hormones(&h_clone);
     let history = db.recent_messages(30).unwrap_or_default();
     let total_messages = db.count_total_messages();
     let unlocked_milestones = db.load_unlocked_milestones();
     let secrets_count = db.count_secrets();
     let engine = state.engine.get_status();
-    let (media_snap, _, _) = state
-        .media
-        .lock()
-        .unwrap()
-        .update(window_watch::get_now_playing());
+    let clipboard_peek_enabled = h_clone.clipboard_peek_enabled;
+    let active_buff = h_clone.current_buff().map(|s| s.to_string());
+    let buff_remaining_sec = h_clone.buff_remaining_sec();
+    let truth_serum_charges = h_clone.truth_serum_charges;
+    let user_nickname = h_clone.user_nickname.clone();
+    let trust_base = h_clone.trust_base;
+    let repair_count = h_clone.repair_count;
+    let pending_repair_apology = h_clone.pending_repair_apology.clone();
 
     InitPayload {
-        hormones: h.clone(),
+        hormones: h_clone,
         history,
         engine,
         reunited,
@@ -318,46 +348,190 @@ fn get_status(state: State<'_, AppState>) -> InitPayload {
         interrogation_left: interr,
         fake_block_remaining_sec: block_sec,
         fourth_wall_enabled: fw_enabled,
-        clipboard_peek_enabled: h.clipboard_peek_enabled,
-        active_buff: h.current_buff().map(|s| s.to_string()),
-        buff_remaining_sec: h.buff_remaining_sec(),
-        truth_serum_charges: h.truth_serum_charges,
-        user_nickname: h.user_nickname.clone(),
-        trust_base: h.trust_base,
-        repair_count: h.repair_count,
-        pending_repair_apology: h.pending_repair_apology.clone(),
+        clipboard_peek_enabled,
+        active_buff,
+        buff_remaining_sec,
+        truth_serum_charges,
+        user_nickname,
+        trust_base,
+        repair_count,
+        pending_repair_apology,
         app_version: updater::APP_VERSION.to_string(),
         channel: updater::detect_channel().to_string(),
+        brain_label: brain::active_brain_label(&brain::load_brain_config(&db)),
     }
+}
+
+static CHAT_CANCEL: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn cancel_chat_stream() {
+    CHAT_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+    diag::info("chat", "用户主动中断流式生成");
 }
 
 #[tauri::command]
 async fn send_message(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
     text: String,
+    quote: Option<String>,
+    stream_id: Option<u64>,
 ) -> Result<ReplyPayload, String> {
+    run_chat_turn(app, text, quote, stream_id, true).await
+}
+
+#[tauri::command]
+async fn regenerate_last_reply(
+    app: tauri::AppHandle,
+    stream_id: Option<u64>,
+) -> Result<ReplyPayload, String> {
+    let last_user = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().unwrap();
+        db.pop_last_assistant_for_regen()?
+    };
+    diag::info("chat", "触发重新生成上一条回复");
+    run_chat_turn(app, last_user, None, stream_id, false).await
+}
+
+fn spawn_archive_backup(app: &tauri::AppHandle, hormones: HormoneState) {
+    let app_bg = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app_bg.state::<AppState>();
+        let db = st.db.lock().unwrap();
+        db.sync_archive_backup(&hormones);
+    });
+}
+
+async fn run_chat_turn(
+    app: tauri::AppHandle,
+    text: String,
+    quote: Option<String>,
+    stream_id: Option<u64>,
+    persist_user: bool,
+) -> Result<ReplyPayload, String> {
+    let state = app.state::<AppState>();
+    let _turn_guard = state.chat_lock.lock().await;
+    CHAT_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    let text: String = text.chars().take(1200).collect();
     let win_ctx = window_watch::get_active_window();
     let win_title = win_ctx.as_ref().map(|w| w.title.clone());
-    let (media_snap, _, _) = state
-        .media
-        .lock()
-        .unwrap()
-        .update(window_watch::get_now_playing());
+    let raw_playing = window_watch::get_now_playing();
+    let (media_snap, _, _) = state.media.lock().unwrap().update(raw_playing);
     let now_playing = media_snap.track.clone();
     let repeat_count = media_snap.repeat_count;
+
+    // 0. 零 Token 双人暗号仪式优先检查（严格遵守 hormones -> db 锁序，绝不跨 .await）
+    let ritual_reply = {
+        let mut h = state.hormones.lock().unwrap();
+        h.tick();
+        let db = state.db.lock().unwrap();
+        if let Some(rit) = emotion::try_trigger_passphrase_ritual(&db, &mut h, &text) {
+            if persist_user {
+                let _ = db.append_message("user", &text, h.mood.tag());
+            }
+            let reply_text = if let Some(ref mem) = rit.recalled_memory {
+                format!("{}\n「{}」", rit.feedback, mem)
+            } else {
+                rit.feedback.clone()
+            };
+            let inner_os = format!("暗号「{}」真的只有我们俩知道。", rit.phrase);
+            let _ = db.append_message_with_os("assistant", &reply_text, h.mood.tag(), &inner_os);
+            let _ = db.save_hormones(&h);
+            let total = db.count_total_messages();
+            let unlocked = db.load_unlocked_milestones();
+            let secrets_count = db.count_secrets();
+            Some((
+                ReplyPayload {
+                    reply: reply_text,
+                    inner_os,
+                    recalled_secret: rit.recalled_memory,
+                    mood: format!("{:?}", h.mood).to_lowercase(),
+                    mood_label: h.mood.label_zh().to_string(),
+                    heart_rate_bpm: h.heart_rate_bpm(),
+                    interrogation_left: h.interrogation_left,
+                    fake_block_remaining_sec: h.fake_block_remaining_sec(),
+                    hormones: h.clone(),
+                    from_llm: false,
+                    total_messages: total,
+                    unlocked_milestones: unlocked,
+                    milestone_triggered: None,
+                    now_playing: now_playing.clone(),
+                    media_repeat_count: repeat_count,
+                    secrets_count,
+                    interrogation_event: if rit.effect == "break_cold_war" {
+                        "cleared".to_string()
+                    } else {
+                        "none".to_string()
+                    },
+                    glitch_event: false,
+                    forced_choice: None,
+                    active_buff: h.current_buff().map(|s| s.to_string()),
+                    buff_remaining_sec: h.buff_remaining_sec(),
+                    truth_serum_charges: h.truth_serum_charges,
+                    celebration_event: true,
+                    learned_catchphrase: None,
+                    reminder_saved: None,
+                    trust_base: h.trust_base,
+                    repair_count: h.repair_count,
+                    brain_used: "暗号仪式".to_string(),
+                    aborted: false,
+                    streamed: false,
+                },
+                h.clone(),
+            ))
+        } else {
+            None
+        }
+    };
+    if let Some((payload, h_snap)) = ritual_reply {
+        let sid = stream_id.unwrap_or(0);
+        if sid > 0 {
+            let _ = app.emit(
+                "chat-stream",
+                serde_json::json!({ "stream_id": sid, "text": payload.reply, "done": true, "aborted": false }),
+            );
+        }
+        let _ = app.emit(
+            "stage-mood-sync",
+            serde_json::json!({
+                "mood": payload.mood,
+                "bpm": payload.heart_rate_bpm,
+                "cortisol": h_snap.cortisol,
+                "active_buff": payload.active_buff
+            }),
+        );
+        if sid == 0 && persist_user {
+            let _ = app.emit(
+                "chat-turn-synced",
+                serde_json::json!({
+                    "origin": "subwindow",
+                    "user_text": text,
+                    "reply": payload.reply,
+                    "inner_os": payload.inner_os,
+                    "mood": payload.mood,
+                    "hormones": h_snap,
+                    "heart_rate_bpm": payload.heart_rate_bpm,
+                    "total_messages": payload.total_messages
+                }),
+            );
+        }
+        spawn_archive_backup(&app, h_snap);
+        return Ok(payload);
+    }
 
     let (
         hormone_snapshot,
         memories,
         past_history,
-        mut cfg,
+        brain_cfg,
         interr_ev,
         secrets_count,
         idiolect,
         learned_catchphrase,
         reminder_saved,
         comfort_highlight,
+        arc_polaroid_hint,
     ) = {
         let mut h = state.hormones.lock().unwrap();
         h.tick();
@@ -391,6 +565,9 @@ async fn send_message(
                 reminder_saved: None,
                 trust_base: h.trust_base,
                 repair_count: h.repair_count,
+                brain_used: "内置".to_string(),
+                aborted: false,
+                streamed: false,
             });
         }
 
@@ -430,6 +607,9 @@ async fn send_message(
                 reminder_saved: None,
                 trust_base: h.trust_base,
                 repair_count: h.repair_count,
+                brain_used: "内置".to_string(),
+                aborted: false,
+                streamed: false,
             });
         }
 
@@ -444,9 +624,13 @@ async fn send_message(
         if let Some(ref m) = now_playing {
             db.record_activity("music", m);
         }
-        let past_history = db.recent_messages(6).unwrap_or_default();
-        let _ = db.append_message("user", &text, h.mood.tag());
-        db.maybe_extract_memory(&text);
+        let mut past_history = db.recent_messages(if persist_user { 8 } else { 9 }).unwrap_or_default();
+        if persist_user {
+            let _ = db.append_message("user", &text, h.mood.tag());
+            db.maybe_extract_memory(&text);
+        } else if past_history.last().map(|m| m.role == "user").unwrap_or(false) {
+            past_history.pop();
+        }
         let learned_catchphrase = db.record_catchphrases(&text);
         let reminder_saved = emotion::extract_reminder(&text).and_then(|(content, due)| {
             db.add_reminder(&content, &due)
@@ -464,7 +648,46 @@ async fn send_message(
         };
         let _ = db.save_hormones(&h);
 
-        let mut memories = db.recall_relevant_memories(&text, 4);
+        // 温和演化 Soul Axis 双轴底色（单日 24h 上限 ±6.0，绝不剧烈突变）
+        let (d_shell, d_obs) = if interr_ev == InterrogationEvent::Cleared {
+            (-1.2_f32, 0.4_f32)
+        } else if interr_ev == InterrogationEvent::FailedBlocked {
+            (1.5_f32, 1.8_f32)
+        } else if is_perf {
+            (0.8_f32, 0.5_f32)
+        } else if ["抱抱", "对不起", "我错了", "别生气", "想你", "喜欢你", "摸摸", "只喜欢你"]
+            .iter()
+            .any(|k| text.contains(k))
+        {
+            (-0.6_f32, 0.3_f32)
+        } else if ["别人", "烦", "闭嘴", "走开", "滚"]
+            .iter()
+            .any(|k| text.contains(k))
+        {
+            (0.9_f32, 1.2_f32)
+        } else {
+            (0.0_f32, 0.0_f32)
+        };
+        let soul_axis = if d_shell != 0.0 || d_obs != 0.0 {
+            emotion::nudge_soul_axis(&db, d_shell, d_obs)
+        } else {
+            emotion::load_soul_axis(&db)
+        };
+        h.apply_soul_axis_bias(&soul_axis);
+        let soul_line = emotion::format_soul_axis_prompt_line(&soul_axis);
+
+        let arc_polaroid_hint =
+            story_arc::on_user_chat_for_arc(&db, &text, &h).and_then(|(_, hint)| hint);
+
+        let mut memories = db.recall_relevant_memories(&text, 3);
+        memories.insert(
+            0,
+            MemoryItem {
+                id: -2,
+                kind: "soul_axis".to_string(),
+                content: soul_line,
+            },
+        );
         if let Some(sub_hint) = dream::build_subconscious_memory_hint(&db) {
             memories.push(MemoryItem {
                 id: -1,
@@ -473,49 +696,138 @@ async fn send_message(
             });
         }
         let secrets_count = db.count_secrets();
-        let cfg = state.llm_cfg.lock().unwrap().clone();
+        let brain_cfg = brain::load_brain_config(&db);
         (
             h.clone(),
             memories,
             past_history,
-            cfg,
+            brain_cfg,
             interr_ev,
             secrets_count,
             idiolect,
             learned_catchphrase,
             reminder_saved,
             comfort_highlight,
+            arc_polaroid_hint,
         )
     };
 
-    if state.engine.is_sleeping() {
-        let _ = app.emit("engine-status", state.engine.get_status());
-        let _ = state.engine.wake_if_sleeping().await;
-        let _ = app.emit("engine-status", state.engine.get_status());
-    }
-    if let Some(embedded_url) = state.engine.endpoint_url() {
-        cfg.base_url = embedded_url;
-        cfg.model = "liubendou-embedded".to_string();
+    if let Some(hint) = arc_polaroid_hint {
+        let _ = app.emit("polaroid-ready-hint", hint);
     }
 
     let good_news = emotion::is_good_news(&text);
     let low_mood = emotion::is_low_mood(&text);
+    let effective_user_text = match quote.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(q) => {
+            let qs: String = q.chars().take(80).collect();
+            format!("（引用之前的话：「{}」）\n{}", qs, text)
+        }
+        None => text.clone(),
+    };
+    let (primary_cfg, is_external, mut brain_used) =
+        brain::resolve_llm_target(&brain_cfg, state.engine.endpoint_url());
 
-    let gen = llm::generate_reply(
-        &cfg,
-        &hormone_snapshot,
-        &memories,
-        &past_history,
-        &text,
-        win_title.as_deref(),
-        now_playing.as_deref(),
-        repeat_count,
-        &idiolect,
-        good_news,
-        low_mood,
-        comfort_highlight.as_deref(),
-    )
-    .await;
+    let app_stream = app.clone();
+    let sid = stream_id.unwrap_or(0);
+    let emit_delta = |preview: &str| {
+        if sid > 0 {
+            let _ = app_stream.emit(
+                "chat-stream",
+                serde_json::json!({ "stream_id": sid, "text": preview, "done": false }),
+            );
+        }
+    };
+
+    let mut gen_opt = if is_external {
+        llm::generate_reply_stream(
+            &primary_cfg,
+            &hormone_snapshot,
+            &memories,
+            &past_history,
+            &effective_user_text,
+            win_title.as_deref(),
+            now_playing.as_deref(),
+            repeat_count,
+            &idiolect,
+            good_news,
+            low_mood,
+            comfort_highlight.as_deref(),
+            &CHAT_CANCEL,
+            emit_delta,
+        )
+        .await
+    } else {
+        None
+    };
+
+    if is_external && gen_opt.is_none() && !CHAT_CANCEL.load(std::sync::atomic::Ordering::SeqCst) {
+        if brain_cfg.fallback_to_embedded {
+            diag::warn("brain", format!("外部大脑 {} 不可达，自动回退内置 4B", brain_used));
+            let _ = app.emit(
+                "brain-fallback",
+                format!("{} 暂不可达，已无缝切回本地 4B", brain_used),
+            );
+            brain_used = "内置 4B（回退）".to_string();
+        } else {
+            brain_used = format!("{}（离线）", brain_used);
+        }
+    }
+
+    let need_embedded = (!is_external)
+        || (is_external
+            && gen_opt.is_none()
+            && brain_cfg.fallback_to_embedded
+            && !CHAT_CANCEL.load(std::sync::atomic::Ordering::SeqCst));
+
+    if need_embedded {
+        if state.engine.is_sleeping() {
+            let _ = app.emit("engine-status", state.engine.get_status());
+            let _ = state.engine.wake_if_sleeping().await;
+            let _ = app.emit("engine-status", state.engine.get_status());
+        }
+        if let Some(embedded_url) = state.engine.endpoint_url() {
+            let emb_cfg = LlmConfig {
+                base_url: embedded_url,
+                model: "liubendou-embedded".to_string(),
+                api_key: String::new(),
+                is_llama_cpp: true,
+            };
+            let app_stream2 = app.clone();
+            gen_opt = llm::generate_reply_stream(
+                &emb_cfg,
+                &hormone_snapshot,
+                &memories,
+                &past_history,
+                &effective_user_text,
+                win_title.as_deref(),
+                now_playing.as_deref(),
+                repeat_count,
+                &idiolect,
+                good_news,
+                low_mood,
+                comfort_highlight.as_deref(),
+                &CHAT_CANCEL,
+                |preview| {
+                    if sid > 0 {
+                        let _ = app_stream2.emit(
+                            "chat-stream",
+                            serde_json::json!({ "stream_id": sid, "text": preview, "done": false }),
+                        );
+                    }
+                },
+            )
+            .await;
+        }
+    }
+
+    let gen = gen_opt.unwrap_or_else(|| llm::offline_fallback_reply(hormone_snapshot.mood, &hormone_snapshot));
+    if sid > 0 {
+        let _ = app.emit(
+            "chat-stream",
+            serde_json::json!({ "stream_id": sid, "text": gen.reply, "done": true, "aborted": gen.aborted }),
+        );
+    }
 
     if gen.needs_cpu_fallback {
         let eng = Arc::clone(&state.engine);
@@ -574,7 +886,6 @@ async fn send_message(
         let total = db.count_total_messages();
         let unlocked = db.load_unlocked_milestones();
         let _ = db.save_hormones(&h);
-        db.sync_archive_backup(&h);
 
         let recalled = if gen.from_llm && interr_ev == InterrogationEvent::None && !is_ai_taboo {
             llm::maybe_craft_recalled_secret(
@@ -610,6 +921,8 @@ async fn send_message(
         (h.clone(), total, unlocked, milestone, recalled, fc)
     };
 
+    spawn_archive_backup(&app, final_hormones.clone());
+
     // 破裂与修复（Rupture & Repair）：吃醋审讯哄好后 25 秒，悄悄发来一条低头道歉卡
     if interr_ev == InterrogationEvent::Cleared {
         let app_rep = app.clone();
@@ -628,7 +941,7 @@ async fn send_message(
         });
     }
 
-    // v0.8.0 同步情绪到声色舞台 + 里程碑自动触发表白 PV 演出 + 聊天点歌/切歌/吃醋控歌联动
+    // v0.8.0 同步情绪到声色舞台 + 跨窗口聊天同步（如从舞台快捷发消息同步回主窗）
     let mood_str_v8 = format!("{:?}", final_hormones.mood).to_lowercase();
     let _ = app.emit(
         "stage-mood-sync",
@@ -639,6 +952,21 @@ async fn send_message(
             "active_buff": final_hormones.current_buff()
         }),
     );
+    if sid == 0 && persist_user {
+        let _ = app.emit(
+            "chat-turn-synced",
+            serde_json::json!({
+                "origin": "subwindow",
+                "user_text": text,
+                "reply": final_reply,
+                "inner_os": gen.inner_os,
+                "mood": mood_str_v8,
+                "hormones": final_hormones,
+                "heart_rate_bpm": final_hormones.heart_rate_bpm(),
+                "total_messages": total_messages
+            }),
+        );
+    }
     if let Some(ref ms) = milestone_triggered {
         if app.get_webview_window("stage").is_some() {
             let _ = app.emit(
@@ -703,6 +1031,9 @@ async fn send_message(
         celebration_event: good_news && !is_ai_taboo,
         learned_catchphrase,
         reminder_saved,
+        brain_used,
+        aborted: gen.aborted,
+        streamed: gen.streamed && !is_ai_taboo && interr_ev != InterrogationEvent::FailedBlocked,
     })
 }
 
@@ -743,18 +1074,27 @@ fn build_simple_reply(
         reminder_saved: None,
         trust_base: h.trust_base,
         repair_count: h.repair_count,
+        brain_used: "内置".to_string(),
+        aborted: false,
+        streamed: false,
     }
 }
 
 // --- v0.6.0 心理学双向依恋与安全基地命令 ---
 
 #[tauri::command]
-fn set_user_nickname(state: State<'_, AppState>, nickname: String) -> String {
+fn set_user_nickname(app: tauri::AppHandle, state: State<'_, AppState>, nickname: String) -> String {
     let clean: String = nickname.trim().chars().take(12).collect();
-    let mut h = state.hormones.lock().unwrap();
-    h.user_nickname = clean.clone();
-    let db = state.db.lock().unwrap();
-    let _ = db.save_hormones(&h);
+    let snap = {
+        let mut h = state.hormones.lock().unwrap();
+        h.user_nickname = clean.clone();
+        h.clone()
+    };
+    {
+        let db = state.db.lock().unwrap();
+        let _ = db.save_hormones(&snap);
+    }
+    let _ = app.emit("nickname-updated", &clean);
     clean
 }
 
@@ -1124,13 +1464,20 @@ fn set_fourth_wall(app: tauri::AppHandle, state: State<'_, AppState>, enabled: b
 fn trigger_peek_now(app: tauri::AppHandle, state: State<'_, AppState>) {
     let win_ctx = window_watch::get_active_window();
     let media = state.media.lock().unwrap().snapshot();
+    let prebaked_line = if media.repeat_count < 2 {
+        state.prebake.lock().unwrap().pop_peek()
+    } else {
+        None
+    };
     let payload = {
         let h = state.hormones.lock().unwrap();
-        let line = h.craft_peek_line(
-            win_ctx.as_ref().map(|w| w.category),
-            media.track.as_deref(),
-            media.repeat_count,
-        );
+        let line = prebaked_line.unwrap_or_else(|| {
+            h.craft_peek_line(
+                win_ctx.as_ref().map(|w| w.category),
+                media.track.as_deref(),
+                media.repeat_count,
+            )
+        });
         let mood = if h.mood == emotion::MoodMode::Yandere || media.repeat_count >= 2 {
             "yandere".to_string()
         } else {
@@ -1198,14 +1545,17 @@ fn dismiss_peek(
 #[tauri::command]
 fn trigger_note_now(app: tauri::AppHandle, state: State<'_, AppState>) {
     let media = state.media.lock().unwrap().snapshot();
-    let note_opt = {
+    let away = (state.fourth_wall.lock().unwrap().peak_away_sec / 60).max(12);
+    let prebaked_note = state.prebake.lock().unwrap().pop_note();
+    let (text, mood) = {
         let h = state.hormones.lock().unwrap();
-        let away = (state.fourth_wall.lock().unwrap().peak_away_sec / 60).max(12);
-        let text = h.craft_sticky_note(away, false, media.track.as_deref());
-        let mood = format!("{:?}", h.mood).to_lowercase();
-        let db = state.db.lock().unwrap();
-        db.create_sticky_note(&text, &mood)
+        (
+            prebaked_note
+                .unwrap_or_else(|| h.craft_sticky_note(away, false, media.track.as_deref())),
+            format!("{:?}", h.mood).to_lowercase(),
+        )
     };
+    let note_opt = state.db.lock().unwrap().create_sticky_note(&text, &mood);
     if let Some(note) = note_opt {
         show_note_window(&app, &note);
     }
@@ -1221,10 +1571,10 @@ fn tear_sticky_note(app: tauri::AppHandle, state: State<'_, AppState>, id: i64) 
     if let Some(w) = app.get_webview_window("note") {
         let _ = w.hide();
     }
+    let h_snap = state.hormones.lock().unwrap().clone();
     let db = state.db.lock().unwrap();
     let _ = db.tear_sticky_note(id);
-    let h = state.hormones.lock().unwrap();
-    db.sync_archive_backup(&h);
+    db.sync_archive_backup(&h_snap);
 }
 
 #[tauri::command]
@@ -1263,44 +1613,37 @@ fn get_diaries(state: State<'_, AppState>) -> Vec<DiaryEntry> {
 
 #[tauri::command]
 async fn generate_today_diary(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     force_refresh: Option<bool>,
 ) -> Result<DiaryEntry, String> {
     let today = Local::now().format("%Y-%m-%d").to_string();
     let force = force_refresh.unwrap_or(false);
 
-    let (hormones, recent_msgs, activities, mut cfg) = {
+    let hormones = state.hormones.lock().unwrap().clone();
+    let (recent_msgs, activities) = {
         let db = state.db.lock().unwrap();
         if !force {
             if let Some(existing) = db.get_diary_by_date(&today) {
                 return Ok(existing);
             }
         }
-        let h = state.hormones.lock().unwrap().clone();
         let msgs = db.recent_messages(10).unwrap_or_default();
         let acts = db.get_activities_for_date(&today);
-        let cfg = state.llm_cfg.lock().unwrap().clone();
-        (h, msgs, acts, cfg)
+        (msgs, acts)
     };
 
-    if state.engine.is_sleeping() {
-        let _ = state.engine.wake_if_sleeping().await;
-    }
-    if let Some(embedded_url) = state.engine.endpoint_url() {
-        cfg.base_url = embedded_url;
-        cfg.model = "liubendou-embedded".to_string();
-    }
-
+    let (cfg, _ready, _woke, _) = brain::resolve_ready_llm(&app, true).await;
     let (title, content) =
         llm::generate_diary_entry(&cfg, &hormones, &recent_msgs, &activities, &today).await;
     let mood_str = format!("{:?}", hormones.mood).to_lowercase();
 
+    let h_snap = state.hormones.lock().unwrap().clone();
     let db = state.db.lock().unwrap();
     let entry = db
         .upsert_diary(&today, &title, &content, &mood_str)
         .ok_or_else(|| "日记写入失败".to_string())?;
-    let h = state.hormones.lock().unwrap();
-    db.sync_archive_backup(&h);
+    db.sync_archive_backup(&h_snap);
     Ok(entry)
 }
 
@@ -1353,19 +1696,27 @@ fn beg_forgive(state: State<'_, AppState>) -> ReplyPayload {
 
 #[tauri::command]
 fn pet_touch(state: State<'_, AppState>, part: String) -> ReplyPayload {
-    let mut h = state.hormones.lock().unwrap();
-    let (text, os) = h.on_pet_touch(&part);
-    let text = text.to_string();
-    let os = os.to_string();
+    let prebaked = state.prebake.lock().unwrap().pop_touch(&part);
+    let (h_snap, text, os, from_prebake) = {
+        let mut h = state.hormones.lock().unwrap();
+        let (tpl_text, tpl_os) = h.on_pet_touch(&part);
+        let (t, o, baked) = if let Some(pb) = prebaked {
+            (pb.reply, pb.inner_os, true)
+        } else {
+            (tpl_text.to_string(), tpl_os.to_string(), false)
+        };
+        (h.clone(), t, o, baked)
+    };
     let milestone = {
         let db = state.db.lock().unwrap();
-        let _ = db.append_message_with_os("assistant", &text, h.mood.tag(), &os);
+        let _ = db.append_message_with_os("assistant", &text, h_snap.mood.tag(), &os);
         let m = db.check_and_unlock_milestone();
-        let _ = db.save_hormones(&h);
-        db.sync_archive_backup(&h);
+        let _ = db.save_hormones(&h_snap);
+        db.sync_archive_backup(&h_snap);
         m
     };
-    let mut payload = build_simple_reply(&state, &h, text, os, "none");
+    let mut payload = build_simple_reply(&state, &h_snap, text, os, "none");
+    payload.from_llm = from_prebake;
     payload.milestone_triggered = milestone;
     payload
 }
@@ -1434,13 +1785,316 @@ async fn check_update() -> Result<UpdateInfo, String> {
 
 #[tauri::command]
 async fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    {
+    let h_snap = {
         let h = state.hormones.lock().unwrap();
         let db = state.db.lock().unwrap();
         let _ = db.save_hormones(&h);
-        db.sync_archive_backup(&h);
-    }
+        h.clone()
+    };
+    spawn_archive_backup(&app, h_snap);
     updater::download_and_install(&app, &state.engine).await
+}
+
+// --- v0.12.0 新增命令：捉迷藏 / WASAPI 律动 / Soul Axis / 隔夜暗线 / 双人暗号 / 项圈挂件 ---
+
+#[tauri::command]
+fn start_hide_and_seek(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    state.roamer.start_hide_and_seek(&app)
+}
+
+#[tauri::command]
+fn get_roamer_stats(state: State<'_, AppState>) -> roamer::RoamerStats {
+    let db = state.db.lock().unwrap();
+    roamer::get_roamer_stats(&db)
+}
+
+#[tauri::command]
+fn get_audio_meter_enabled(state: State<'_, audio_meter::AudioMeterState>) -> bool {
+    state.is_enabled()
+}
+
+#[tauri::command]
+fn set_audio_meter_enabled(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    meter: State<'_, audio_meter::AudioMeterState>,
+    enabled: bool,
+) -> bool {
+    meter.set_enabled(enabled);
+    state
+        .db
+        .lock()
+        .unwrap()
+        .set_kv("audio_meter_enabled", if enabled { "1" } else { "0" });
+    let _ = app.emit("audio-meter-toggled", enabled);
+    enabled
+}
+
+#[tauri::command]
+fn get_soul_axis(state: State<'_, AppState>) -> emotion::SoulAxisState {
+    let db = state.db.lock().unwrap();
+    emotion::load_soul_axis(&db)
+}
+
+#[tauri::command]
+fn get_story_arc_status(state: State<'_, AppState>) -> story_arc::StoryArcStatus {
+    let db = state.db.lock().unwrap();
+    story_arc::get_story_arc_status(&db)
+}
+
+#[tauri::command]
+fn trigger_story_arc(
+    state: State<'_, AppState>,
+    arc_id: Option<String>,
+) -> Result<story_arc::StoryArcStatus, String> {
+    let db = state.db.lock().unwrap();
+    story_arc::start_story_arc_manual(&db, arc_id.as_deref())
+}
+
+#[tauri::command]
+fn list_passphrase_rituals(state: State<'_, AppState>) -> Vec<emotion::PassphraseRitual> {
+    let db = state.db.lock().unwrap();
+    emotion::list_passphrase_rituals(&db)
+}
+
+#[tauri::command]
+fn save_passphrase_ritual(
+    state: State<'_, AppState>,
+    phrase: String,
+    effect: String,
+) -> Result<Vec<emotion::PassphraseRitual>, String> {
+    let db = state.db.lock().unwrap();
+    emotion::save_passphrase_ritual(&db, &phrase, &effect)
+}
+
+#[tauri::command]
+fn delete_passphrase_ritual(
+    state: State<'_, AppState>,
+    phrase: String,
+) -> Vec<emotion::PassphraseRitual> {
+    let db = state.db.lock().unwrap();
+    emotion::delete_passphrase_ritual(&db, &phrase)
+}
+
+fn is_valid_pendant_id(id: &str) -> bool {
+    matches!(id, "none" | "brass_bell" | "ribbon_lock" | "crescent_tag")
+}
+
+fn pendant_unlock_threshold(id: &str) -> f32 {
+    match id {
+        "brass_bell" => 15.0,
+        "ribbon_lock" => 35.0,
+        "crescent_tag" => 60.0,
+        _ => 0.0,
+    }
+}
+
+#[tauri::command]
+fn get_pendant(state: State<'_, AppState>) -> String {
+    let raw = state
+        .db
+        .lock()
+        .unwrap()
+        .get_kv("pendant_id")
+        .unwrap_or_else(|| "none".to_string());
+    if is_valid_pendant_id(&raw) {
+        raw
+    } else {
+        "none".to_string()
+    }
+}
+
+#[tauri::command]
+fn set_pendant(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    pendant_id: String,
+) -> Result<String, String> {
+    let id = pendant_id.trim();
+    if !is_valid_pendant_id(id) {
+        return Err("无效的项圈挂件 ID".to_string());
+    }
+    let intimacy = state.hormones.lock().unwrap().intimacy;
+    let need = pendant_unlock_threshold(id);
+    if intimacy < need {
+        return Err(format!("需要亲密度达到 {:.0} 才能解锁该挂件（当前 {:.0}）", need, intimacy));
+    }
+    state.db.lock().unwrap().set_kv("pendant_id", id);
+    let _ = app.emit("pendant-updated", id);
+    let _ = app.emit("room-updated", ());
+    Ok(id.to_string())
+}
+
+// --- v0.13.0 桌面纯 Win32 覆盖层 / 周报 / 梗种子 / 活体阁楼微游戏 ---
+
+const LOFT_RPS_STATS_KV_KEY: &str = "loft_rps_stats_v1";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LoftRpsStats {
+    #[serde(default)]
+    pub wins: u32,
+    #[serde(default)]
+    pub losses: u32,
+    #[serde(default)]
+    pub draws: u32,
+    #[serde(default)]
+    pub cheats_caught: u32,
+    #[serde(default)]
+    pub snacks_fed: u32,
+}
+
+fn load_loft_stats(db: &MemoryStore) -> LoftRpsStats {
+    db.get_kv(LOFT_RPS_STATS_KV_KEY)
+        .and_then(|raw| serde_json::from_str::<LoftRpsStats>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_loft_stats(db: &MemoryStore, stats: &LoftRpsStats) {
+    if let Ok(json) = serde_json::to_string(stats) {
+        db.set_kv(LOFT_RPS_STATS_KV_KEY, &json);
+    }
+}
+
+#[tauri::command]
+fn trigger_layered_fx(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    kind: String,
+    duration_ms: u32,
+) -> Result<String, String> {
+    state.layered_fx.trigger(&app, &kind, duration_ms)
+}
+
+#[tauri::command]
+fn hide_layered_fx(state: State<'_, AppState>) {
+    state.layered_fx.hide();
+}
+
+#[tauri::command]
+fn get_weekly_report(state: State<'_, AppState>) -> weekly_report::WeeklyReportData {
+    // 严格遵守 hormones -> db 锁序克隆，绝不唤醒休眠 4B
+    let h_snap = state.hormones.lock().unwrap().clone();
+    let db = state.db.lock().unwrap();
+    weekly_report::build_weekly_report(&db, &h_snap, None)
+}
+
+#[tauri::command]
+fn list_story_seeds(state: State<'_, AppState>) -> Vec<String> {
+    let db = state.db.lock().unwrap();
+    story_arc::list_story_seeds(&db)
+}
+
+#[tauri::command]
+fn save_story_seed(state: State<'_, AppState>, seed: String) -> Result<Vec<String>, String> {
+    let db = state.db.lock().unwrap();
+    story_arc::save_story_seed(&db, &seed)
+}
+
+#[tauri::command]
+fn delete_story_seed(state: State<'_, AppState>, seed: String) -> Vec<String> {
+    let db = state.db.lock().unwrap();
+    story_arc::delete_story_seed(&db, &seed)
+}
+
+#[tauri::command]
+fn get_loft_stats(state: State<'_, AppState>) -> LoftRpsStats {
+    let db = state.db.lock().unwrap();
+    load_loft_stats(&db)
+}
+
+#[tauri::command]
+fn record_loft_mini_game(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    won: bool,
+    cheat_caught: bool,
+) -> LoftRpsStats {
+    // 0 Token 温和联动激素与活动记录，严格遵守 hormones -> db 锁序
+    let (stats, h_snap) = {
+        let mut h = state.hormones.lock().unwrap();
+        if cheat_caught {
+            h.dopamine = (h.dopamine + 3.0).clamp(0.0, 100.0);
+            h.cortisol = (h.cortisol - 4.0).clamp(0.0, 100.0);
+            h.adrenaline = (h.adrenaline + 2.0).clamp(0.0, 100.0);
+            h.intimacy = (h.intimacy + 0.35).clamp(0.0, 100.0);
+        } else if won {
+            h.dopamine = (h.dopamine + 2.0).clamp(0.0, 100.0);
+            h.cortisol = (h.cortisol - 1.5).clamp(0.0, 100.0);
+            h.intimacy = (h.intimacy + 0.2).clamp(0.0, 100.0);
+        } else {
+            h.dopamine = (h.dopamine + 1.0).clamp(0.0, 100.0);
+            h.oxytocin = (h.oxytocin + 0.8).clamp(0.0, 100.0);
+        }
+        let h_clone = h.clone();
+        let db = state.db.lock().unwrap();
+        let mut s = load_loft_stats(&db);
+        if won {
+            s.wins = s.wins.saturating_add(1);
+        } else {
+            s.losses = s.losses.saturating_add(1);
+        }
+        if cheat_caught {
+            s.cheats_caught = s.cheats_caught.saturating_add(1);
+        }
+        save_loft_stats(&db, &s);
+        let _ = db.save_hormones(&h_clone);
+        db.record_activity(
+            "loft_rps",
+            if cheat_caught {
+                "抓包六本豆猜拳偷换招"
+            } else if won {
+                "猜拳赢了六本豆"
+            } else {
+                "陪六本豆玩了一局猜拳"
+            },
+        );
+        (s, h_clone)
+    };
+    let _ = app.emit("hormones-updated", &h_snap);
+    stats
+}
+
+#[tauri::command]
+fn feed_loft_snack(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    snack: String,
+) -> LoftRpsStats {
+    let label = match snack.trim() {
+        "strawberry" => "草莓干",
+        "milk" => "热牛奶",
+        "cheese" => "芝士饼干",
+        _ => "小零食",
+    };
+    let (stats, h_snap) = {
+        let mut h = state.hormones.lock().unwrap();
+        match snack.trim() {
+            "milk" => {
+                h.serotonin = (h.serotonin + 3.0).clamp(0.0, 100.0);
+                h.cortisol = (h.cortisol - 3.5).clamp(0.0, 100.0);
+                h.oxytocin = (h.oxytocin + 1.5).clamp(0.0, 100.0);
+            }
+            "strawberry" => {
+                h.dopamine = (h.dopamine + 3.0).clamp(0.0, 100.0);
+                h.oxytocin = (h.oxytocin + 1.8).clamp(0.0, 100.0);
+            }
+            _ => {
+                h.dopamine = (h.dopamine + 2.2).clamp(0.0, 100.0);
+                h.serotonin = (h.serotonin + 1.5).clamp(0.0, 100.0);
+            }
+        }
+        h.intimacy = (h.intimacy + 0.25).clamp(0.0, 100.0);
+        let h_clone = h.clone();
+        let db = state.db.lock().unwrap();
+        let mut s = load_loft_stats(&db);
+        s.snacks_fed = s.snacks_fed.saturating_add(1);
+        save_loft_stats(&db, &s);
+        let _ = db.save_hormones(&h_clone);
+        db.record_activity("loft_snack", &format!("投喂了{}", label));
+        (s, h_clone)
+    };
+    let _ = app.emit("hormones-updated", &h_snap);
+    stats
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1464,11 +2118,6 @@ pub fn run() {
             if let Ok(doc_dir) = app.path().document_dir() {
                 archive_paths.push(doc_dir.join("LiubendouArchive").join("liubendou_memory.db"));
                 lock_meta_paths.push(doc_dir.join("LiubendouArchive").join("lock_until.txt"));
-            }
-            if let Ok(prog_data) = std::env::var("ProgramData") {
-                let pd = PathBuf::from(prog_data).join("LiubendouArchive");
-                archive_paths.push(pd.join("liubendou_memory.db"));
-                lock_meta_paths.push(pd.join("lock_until.txt"));
             }
 
             let db_path = data_dir.join("liubendou_memory.db");
@@ -1530,18 +2179,24 @@ pub fn run() {
             }
             store.set_kv("last_seen_utc", &Utc::now().to_rfc3339());
             let initial_roamer = store.get_kv("roamer_enabled").as_deref() == Some("1");
+            let initial_audio_meter = store.get_kv("audio_meter_enabled").as_deref() != Some("0");
             let roamer_ctrl = Arc::new(roamer::RoamerController::new(initial_roamer));
+            let layered_fx_ctrl = layered_fx::LayeredFxController::new();
 
+            app.manage(audio_meter::AudioMeterState::new(initial_audio_meter));
             app.manage(AppState {
                 hormones: Mutex::new(initial_hormones),
-                llm_cfg: Mutex::new(LlmConfig::default()),
                 db: Mutex::new(store),
                 engine: Arc::clone(&engine),
                 media: Mutex::new(MediaTracker::default()),
                 fourth_wall: Mutex::new(FourthWallState::default()),
+                prebake: Mutex::new(prebake::PrebakeStore::default()),
                 roamer: Arc::clone(&roamer_ctrl),
+                layered_fx: layered_fx_ctrl.clone(),
                 dream_busy: Arc::new(AtomicBool::new(false)),
+                chat_lock: tokio::sync::Mutex::new(()),
             });
+            layered_fx_ctrl.start(app.handle().clone());
 
             // 0. 若通过 --autostart-silent 开机静默启动，先收进系统托盘（不打扰刚开机的桌面）
             if std::env::args().any(|a| a == "--autostart-silent") {
@@ -1551,7 +2206,17 @@ pub fn run() {
             }
 
             // 1. 系统托盘菜单
+            diag::info(
+                "app",
+                format!(
+                    "六本豆 v{} ({}) 启动，总内存 {} MB",
+                    updater::APP_VERSION,
+                    updater::detect_channel(),
+                    engine.total_ram_mb()
+                ),
+            );
             let show_item = MenuItem::with_id(app, "show", "唤醒六本豆", true, None::<&str>)?;
+            let studio_item = MenuItem::with_id(app, "open_studio", "打开控制中心与记忆档案", true, None::<&str>)?;
             let stage_item = MenuItem::with_id(app, "open_stage", "打开声色歌词舞台", true, None::<&str>)?;
             let roam_item = MenuItem::with_id(app, "toggle_roam", "切换桌面活体巡逻", true, None::<&str>)?;
             let island_item = MenuItem::with_id(app, "toggle_island", "切换顶部灵动岛", true, None::<&str>)?;
@@ -1563,6 +2228,7 @@ pub fn run() {
                 app,
                 &[
                     &show_item,
+                    &studio_item,
                     &stage_item,
                     &roam_item,
                     &island_item,
@@ -1585,6 +2251,9 @@ pub fn run() {
                             let _ = w.show();
                             let _ = w.set_focus();
                         }
+                    }
+                    "open_studio" => {
+                        winmgr::spawn_open_studio(app_handle.clone(), Some("companion".to_string()));
                     }
                     "open_stage" => {
                         let h = app_handle.clone();
@@ -1677,6 +2346,8 @@ pub fn run() {
             sync::spawn_relay_poll_loop(app.handle().clone());
             desktop::spawn_hotkey_listener(app.handle().clone());
             desktop::spawn_desktop_sense_loop(app.handle().clone());
+            prebake::spawn_prebake_loop(app.handle().clone());
+            audio_meter::spawn_audio_meter_thread(app.handle().clone());
 
             // 3. 启动后 7 秒：到期惦记提醒 + 记忆回声（每日最多一次）+ 便签
             let handle_note = app.handle().clone();
@@ -1768,23 +2439,21 @@ pub fn run() {
                     fast_tick += 1;
                     let state = handle.state::<AppState>();
 
-                    // 4a. 剪贴板偷窥（每 5 秒仅查序列号，无变化不锁剪贴板；纯内存不落盘，冷却 50 秒）
+                    // 4a. 剪贴板偷窥（严格遵守 hormones -> fourth_wall 加锁顺序，杜绝 ABBA 死锁）
+                    let clip_enabled = {
+                        let h = state.hormones.lock().unwrap();
+                        h.clipboard_peek_enabled && !h.is_in_dnd() && !desktop::is_boss_hidden()
+                    };
                     let clip_snip: Option<String> = {
                         let mut fw = state.fourth_wall.lock().unwrap();
                         if !fw.clip_initialized {
                             let _ = window_watch::get_clipboard_change(&mut fw.last_clip_seq);
                             fw.clip_initialized = true;
                             None
+                        } else if clip_enabled {
+                            window_watch::get_clipboard_change(&mut fw.last_clip_seq)
                         } else {
-                            let enabled = {
-                                let h = state.hormones.lock().unwrap();
-                                h.clipboard_peek_enabled && !h.is_in_dnd()
-                            };
-                            if enabled {
-                                window_watch::get_clipboard_change(&mut fw.last_clip_seq)
-                            } else {
-                                None
-                            }
+                            None
                         }
                     };
                     if let Some(snip) = clip_snip {
@@ -1897,11 +2566,14 @@ pub fn run() {
                     };
 
                     if let Some(mins) = away_note_minutes {
+                        let prebaked_note = state.prebake.lock().unwrap().pop_note();
                         let note_opt = {
                             let mut h = state.hormones.lock().unwrap();
                             if h.fourth_wall_enabled && !h.is_in_dnd() {
                                 h.last_note_date = Some(Local::now().format("%Y-%m-%d").to_string());
-                                let text = h.craft_sticky_note(mins, false, media_snap.track.as_deref());
+                                let text = prebaked_note.unwrap_or_else(|| {
+                                    h.craft_sticky_note(mins, false, media_snap.track.as_deref())
+                                });
                                 let mood = format!("{:?}", h.mood).to_lowercase();
                                 let db = state.db.lock().unwrap();
                                 let _ = db.save_hormones(&h);
@@ -1961,11 +2633,18 @@ pub fn run() {
 
                         if should_peek {
                             h.last_peek_utc = Some(now);
-                            let line = h.craft_peek_line(
-                                win.as_ref().map(|w| w.category),
-                                media_snap.track.as_deref(),
-                                media_snap.repeat_count,
-                            );
+                            let prebaked_peek = if !repeat_milestone {
+                                state.prebake.lock().unwrap().pop_peek()
+                            } else {
+                                None
+                            };
+                            let line = prebaked_peek.unwrap_or_else(|| {
+                                h.craft_peek_line(
+                                    win.as_ref().map(|w| w.category),
+                                    media_snap.track.as_deref(),
+                                    media_snap.repeat_count,
+                                )
+                            });
                             let mood = if h.mood == emotion::MoodMode::Yandere || repeat_milestone {
                                 "yandere".to_string()
                             } else {
@@ -1990,7 +2669,7 @@ pub fn run() {
 
                     // 每 2 次心跳（30 秒）执行激素衰减、活动日志、单曲循环/主动搭话与定期冷备
                     if tick_count % 2 == 0 {
-                        let ping_msg = {
+                        let (ping_msg, backup_snap, h_for_arc) = {
                             let mut h = state.hormones.lock().unwrap();
                             h.tick();
                             if let Some(ref w) = win {
@@ -2041,11 +2720,52 @@ pub fn run() {
                             if tick_count % 20 == 0 {
                                 db.set_kv("last_seen_utc", &Utc::now().to_rfc3339());
                             }
-                            if tick_count % 40 == 0 {
-                                db.sync_archive_backup(&h);
-                            }
-                            msg
+                            let b_snap = if tick_count % 40 == 0 {
+                                Some(h.clone())
+                            } else {
+                                None
+                            };
+                            let arc_snap = if tick_count % 20 == 0 {
+                                Some(h.clone())
+                            } else {
+                                None
+                            };
+                            (msg, b_snap, arc_snap)
                         };
+
+                        // v0.13.0 P0-3：锁外读取 (bpm, mood, track)，高心率 (>=115) 异步触发传呼机急救卡
+                        let (hb_bpm, hb_mood, hb_track) = {
+                            let h = state.hormones.lock().unwrap();
+                            let bpm = h.heart_rate_bpm();
+                            let mood = format!("{:?}", h.mood).to_lowercase();
+                            drop(h);
+                            let track = state
+                                .media
+                                .lock()
+                                .unwrap()
+                                .track
+                                .clone()
+                                .unwrap_or_default();
+                            (bpm, mood, track)
+                        };
+                        if hb_bpm >= 115 {
+                            let h_hb = handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                sync::maybe_push_heartbeat_rescue(&h_hb, hb_bpm, &hb_mood, &hb_track)
+                                    .await;
+                            });
+                        }
+
+                        if let Some(h_snap) = backup_snap {
+                            spawn_archive_backup(&handle, h_snap);
+                        }
+
+                        // v0.12.0 3 幕隔夜暗线安全推进（仅用已克隆的 HormoneState，绝不唤醒休眠 4B）
+                        if let Some(h_snap) = h_for_arc {
+                            let db = state.db.lock().unwrap();
+                            let pb = state.prebake.lock().unwrap();
+                            let _ = story_arc::maybe_open_or_advance_arc(&db, &h_snap, &pb);
+                        }
 
                         // v0.8.0 省电休眠守卫：若开启「10 分钟不聊天自动休眠 4B 模型」（8GB 机型默认开启），释放 ~3GB 显存/内存
                         if tick_count % 8 == 0 && state.engine.is_ready() {
@@ -2061,14 +2781,19 @@ pub fn run() {
                             }
                         }
 
-                        // v0.7.0 Sleep-Time Compute：空闲 >= 15 分钟且无全屏游戏/视频，距上次做梦 >= 4 小时且有新对话时静默整理记忆并做梦
+                        // v0.7.0 Sleep-Time Compute：空闲 >= 15 分钟且无全屏游戏/视频（支持自动临时唤醒已休眠的 4B 或调用外部大脑，做完梦自动归还显存）
                         if tick_count % 20 == 0
                             && idle_sec >= 900
+                            && !desktop::is_boss_hidden()
                             && !window_watch::is_fullscreen_app_active()
-                            && state.engine.endpoint_url().is_some()
                         {
                             let should_dream = {
                                 let db = state.db.lock().unwrap();
+                                let brain_cfg = brain::load_brain_config(&db);
+                                let has_any_brain = state.engine.is_ready()
+                                    || state.engine.is_sleeping()
+                                    || brain_cfg.mode == "lan"
+                                    || (brain_cfg.mode == "api" && !brain_cfg.api_key.trim().is_empty());
                                 let last_ok = db
                                     .get_kv("last_dream_utc")
                                     .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
@@ -2079,7 +2804,7 @@ pub fn run() {
                                     .and_then(|s| s.parse::<u64>().ok())
                                     .unwrap_or(0);
                                 let cur_cnt = db.count_total_messages();
-                                last_ok && cur_cnt >= prev_cnt + 4
+                                has_any_brain && last_ok && cur_cnt >= prev_cnt + 4
                             };
                             if should_dream {
                                 let h_dream = handle.clone();
@@ -2128,7 +2853,7 @@ pub fn run() {
                         let _ = win.app_handle().emit("desktop-settings-updated", ());
                         return;
                     }
-                    "prank" => {
+                    "prank" | "studio" => {
                         return;
                     }
                     _ => {}
@@ -2146,6 +2871,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             send_message,
+            regenerate_last_reply,
+            cancel_chat_stream,
             set_fourth_wall,
             set_clipboard_peek,
             use_item,
@@ -2249,7 +2976,42 @@ pub fn run() {
             desktop::toggle_boss_key,
             desktop::trigger_roamer_runaway,
             desktop::throw_roamer_yarn,
-            desktop::trigger_cursor_tug
+            desktop::trigger_cursor_tug,
+            studio_commands::open_studio_window,
+            studio_commands::close_studio_window,
+            studio_commands::get_brain_config,
+            studio_commands::save_brain_config,
+            studio_commands::test_brain_connection,
+            studio_commands::list_memories_archive,
+            studio_commands::add_manual_memory,
+            studio_commands::update_memory,
+            studio_commands::delete_memory,
+            studio_commands::get_diag_overview,
+            studio_commands::clear_diag_logs,
+            studio_commands::create_manual_snapshot,
+            studio_commands::export_memories_json,
+            vision::borrow_eye_glance,
+            start_hide_and_seek,
+            get_roamer_stats,
+            get_audio_meter_enabled,
+            set_audio_meter_enabled,
+            get_soul_axis,
+            get_story_arc_status,
+            trigger_story_arc,
+            list_passphrase_rituals,
+            save_passphrase_ritual,
+            delete_passphrase_ritual,
+            get_pendant,
+            set_pendant,
+            trigger_layered_fx,
+            hide_layered_fx,
+            get_weekly_report,
+            list_story_seeds,
+            save_story_seed,
+            delete_story_seed,
+            get_loft_stats,
+            record_loft_mini_game,
+            feed_loft_snack
         ])
         .run(tauri::generate_context!())
         .expect("error while running Liubendou");

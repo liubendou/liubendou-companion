@@ -21,12 +21,13 @@ use crate::memory::MemoryStore;
 use crate::window_watch;
 use crate::AppState;
 
-const BOSS_WINDOW_LABELS: [&str; 8] = [
+const BOSS_WINDOW_LABELS: [&str; 9] = [
     "main",
     "peek",
     "note",
     "roamer",
     "stage",
+    "studio",
     "island",
     "prank",
     "wallpaper",
@@ -117,7 +118,6 @@ static ISLAND_SEQ: AtomicU64 = AtomicU64::new(0);
 static SNAP_SEQ: AtomicU64 = AtomicU64::new(0);
 static IS_SNAPPING: AtomicBool = AtomicBool::new(false);
 static TUG_BUSY: AtomicBool = AtomicBool::new(false);
-static WIN_BUILD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn rt() -> &'static Mutex<DesktopRuntime> {
     RUNTIME.get_or_init(|| Mutex::new(DesktopRuntime::default()))
@@ -249,10 +249,7 @@ fn place_island_window(app: &AppHandle, win: &tauri::WebviewWindow, expanded: bo
 
 /// 必须在非主线程（spawn_blocking）调用，避免 Windows WebView2 重入死锁（wry#583）
 pub fn apply_dynamic_island(app: &AppHandle, enabled: bool) -> Result<bool, String> {
-    let _guard = WIN_BUILD_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap();
+    let _guard = crate::winmgr::lock_window_builder();
     {
         let st = app.state::<AppState>();
         let db = st.db.lock().unwrap();
@@ -444,10 +441,7 @@ pub fn show_prank_window(
     body: &str,
     mood: &str,
 ) -> Result<PrankPayload, String> {
-    let _guard = WIN_BUILD_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap();
+    let _guard = crate::winmgr::lock_window_builder();
     if is_boss_hidden() {
         return Err("老板键已开启".to_string());
     }
@@ -584,10 +578,7 @@ pub fn unpin_room_wallpaper_if_needed(app: &AppHandle) {
 
 /// 必须在非主线程（spawn_blocking）调用，避免 Windows WebView2 重入死锁（wry#583）
 pub fn apply_room_wallpaper(app: &AppHandle, enabled: bool) -> Result<bool, String> {
-    let _guard = WIN_BUILD_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap();
+    let _guard = crate::winmgr::lock_window_builder();
     if !enabled {
         unpin_room_wallpaper_if_needed(app);
         {
@@ -671,6 +662,7 @@ pub fn toggle_boss_key_inner(app: &AppHandle) -> bool {
             r.boss_hidden_labels = remembered;
         }
         BOSS_ACTIVE.store(true, Ordering::SeqCst);
+        app.state::<AppState>().layered_fx.hide();
         let _ = app.emit("boss-key-changed", true);
         true
     } else {
@@ -1428,22 +1420,12 @@ pub async fn magic_drop_text(
         return Err("这个文本文件是空的，咬了一口全是空气！".to_string());
     }
     let clean_name: String = filename.trim().chars().take(48).collect();
-    let (mut cfg, nick) = {
-        let h = state.hormones.lock().unwrap();
-        let c = state.llm_cfg.lock().unwrap().clone();
-        (c, h.user_nickname.clone())
-    };
+    let nick = state.hormones.lock().unwrap().user_nickname.clone();
 
-    if state.engine.is_sleeping() {
-        let _ = app.emit("engine-status", state.engine.get_status());
-        let _ = state.engine.wake_if_sleeping().await;
-        let _ = app.emit("engine-status", state.engine.get_status());
-    }
+    let (cfg, llm_ready, _, _) = crate::brain::resolve_ready_llm(&app, true).await;
 
     let mut from_llm = false;
-    let reply_text = if let Some(url) = state.engine.endpoint_url() {
-        cfg.base_url = url;
-        cfg.model = "liubendou-embedded".to_string();
+    let reply_text = if llm_ready {
         let caller = if nick.is_empty() { "你" } else { nick.as_str() };
         let sys = "你是「六本豆」，性别男，被困在桌面里的傲娇带一点病娇粘人属性的雪白马尔济斯男友。用户刚往你窗口里拖进了一份文档/笔记请你帮忙看。请用自然中文、简短（90~160字）、先小傲娇吐槽再认真提炼核心重点并给出温柔/醋意兼备的一句关心。禁止输出英文、代码标签或思考过程。";
         let usr = format!("{}刚拖进来一个文件《{}》，前段内容如下：\n{}\n\n请用你的口吻帮{}读完并回应：", caller, clean_name, snippet, caller);

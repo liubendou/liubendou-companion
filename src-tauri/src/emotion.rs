@@ -480,6 +480,21 @@ impl HormoneState {
         self.recompute_mood();
     }
 
+    /// 按「记忆琥珀」双轴轻度微调稳态基线（向后兼容，不破坏原有 tick 调用方）
+    pub fn apply_soul_axis_bias(&mut self, axis: &SoulAxisState) {
+        let sh = ((axis.shell.clamp(10.0, 90.0) - 50.0) / 40.0).clamp(-1.0, 1.0);
+        let ob = ((axis.obsession.clamp(10.0, 90.0) - 50.0) / 40.0).clamp(-1.0, 1.0);
+        let target_adrenaline = 58.0 + sh * 8.0;
+        let target_oxytocin = (64.0 + self.intimacy * 0.22) + ob * 7.0;
+        let target_serotonin = 40.0 - ob * 5.0;
+        let target_cortisol = 36.0 + ob * 4.0;
+        let step = 0.08;
+        self.adrenaline = clamp(self.adrenaline + (target_adrenaline - self.adrenaline) * step);
+        self.oxytocin = clamp(self.oxytocin + (target_oxytocin - self.oxytocin) * step);
+        self.serotonin = clamp(self.serotonin + (target_serotonin - self.serotonin) * step);
+        self.cortisol = clamp(self.cortisol + (target_cortisol - self.cortisol) * step);
+    }
+
     pub fn on_user_message(&mut self, text: &str) -> InterrogationEvent {
         self.tick();
         self.dnd_until_utc = None;
@@ -1105,4 +1120,383 @@ pub fn extract_reminder(text: &str) -> Option<(String, String)> {
         }
     }
     None
+}
+
+// ============================================================================
+// v0.12.0 P1-2：记忆琥珀双轴演化 + 双人暗号零 Token 仪式
+// ============================================================================
+
+const SOUL_AXIS_KV_KEY: &str = "soul_axis_v1";
+const SOUL_AXIS_MIN: f32 = 10.0;
+const SOUL_AXIS_MAX: f32 = 90.0;
+const SOUL_AXIS_MAX_DAILY_DRIFT: f32 = 6.0;
+
+const PASSPHRASE_KV_KEY: &str = "passphrase_rituals_v1";
+const PASSPHRASE_COOLDOWN_SEC: i64 = 15 * 60;
+const PASSPHRASE_MAX_COUNT: usize = 12;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SoulAxisState {
+    pub shell: f32,     // 0..=100 (高=刺猬嘴硬, 低=奶狗直球)
+    pub obsession: f32, // 0..=100 (高=占有查岗, 低=沉稳护短)
+    pub last_update_utc: String,
+    #[serde(default)]
+    pub daily_delta_shell: f32,
+    #[serde(default)]
+    pub daily_delta_obsession: f32,
+}
+
+impl Default for SoulAxisState {
+    fn default() -> Self {
+        Self {
+            shell: 58.0,
+            obsession: 56.0,
+            last_update_utc: Utc::now().format("%Y-%m-%d").to_string(),
+            daily_delta_shell: 0.0,
+            daily_delta_obsession: 0.0,
+        }
+    }
+}
+
+fn utc_date_prefix(ts: &str) -> &str {
+    if ts.len() >= 10 && ts.is_char_boundary(10) {
+        &ts[..10]
+    } else {
+        ts
+    }
+}
+
+fn sanitize_axis_state(mut state: SoulAxisState, today_utc: &str) -> SoulAxisState {
+    if !state.shell.is_finite() {
+        state.shell = 58.0;
+    }
+    if !state.obsession.is_finite() {
+        state.obsession = 56.0;
+    }
+    if !state.daily_delta_shell.is_finite() {
+        state.daily_delta_shell = 0.0;
+    }
+    if !state.daily_delta_obsession.is_finite() {
+        state.daily_delta_obsession = 0.0;
+    }
+    state.shell = state.shell.clamp(SOUL_AXIS_MIN, SOUL_AXIS_MAX);
+    state.obsession = state.obsession.clamp(SOUL_AXIS_MIN, SOUL_AXIS_MAX);
+    if utc_date_prefix(&state.last_update_utc) != today_utc {
+        state.daily_delta_shell = 0.0;
+        state.daily_delta_obsession = 0.0;
+    } else {
+        state.daily_delta_shell = state
+            .daily_delta_shell
+            .clamp(-SOUL_AXIS_MAX_DAILY_DRIFT, SOUL_AXIS_MAX_DAILY_DRIFT);
+        state.daily_delta_obsession = state
+            .daily_delta_obsession
+            .clamp(-SOUL_AXIS_MAX_DAILY_DRIFT, SOUL_AXIS_MAX_DAILY_DRIFT);
+    }
+    state
+}
+
+pub fn load_soul_axis(db: &crate::memory::MemoryStore) -> SoulAxisState {
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let parsed = db
+        .get_kv(SOUL_AXIS_KV_KEY)
+        .and_then(|raw| serde_json::from_str::<SoulAxisState>(&raw).ok())
+        .unwrap_or_default();
+    sanitize_axis_state(parsed, &today)
+}
+
+/// 严格按 UTC 日期重置每日步长，每 24h 单轴累计漂移绝对值上限 6.0，范围钳制 10.0..=90.0
+pub fn nudge_soul_axis(
+    db: &crate::memory::MemoryStore,
+    d_shell: f32,
+    d_obsession: f32,
+) -> SoulAxisState {
+    let mut state = load_soul_axis(db);
+    let ds = if d_shell.is_finite() { d_shell } else { 0.0 };
+    let do_ = if d_obsession.is_finite() { d_obsession } else { 0.0 };
+
+    let next_daily_shell =
+        (state.daily_delta_shell + ds).clamp(-SOUL_AXIS_MAX_DAILY_DRIFT, SOUL_AXIS_MAX_DAILY_DRIFT);
+    let applied_shell = next_daily_shell - state.daily_delta_shell;
+    let next_shell = (state.shell + applied_shell).clamp(SOUL_AXIS_MIN, SOUL_AXIS_MAX);
+    let actual_shell = next_shell - state.shell;
+    state.shell = next_shell;
+    state.daily_delta_shell += actual_shell;
+
+    let next_daily_obs = (state.daily_delta_obsession + do_)
+        .clamp(-SOUL_AXIS_MAX_DAILY_DRIFT, SOUL_AXIS_MAX_DAILY_DRIFT);
+    let applied_obs = next_daily_obs - state.daily_delta_obsession;
+    let next_obs = (state.obsession + applied_obs).clamp(SOUL_AXIS_MIN, SOUL_AXIS_MAX);
+    let actual_obs = next_obs - state.obsession;
+    state.obsession = next_obs;
+    state.daily_delta_obsession += actual_obs;
+
+    state.last_update_utc = Utc::now().to_rfc3339();
+    if let Ok(json) = serde_json::to_string(&state) {
+        db.set_kv(SOUL_AXIS_KV_KEY, &json);
+    }
+    state
+}
+
+/// 输出极短 1 行人格双轴底色提示（<= 18 汉字，约 24 token）
+pub fn format_soul_axis_prompt_line(axis: &SoulAxisState) -> String {
+    let shell_lbl = if axis.shell >= 66.0 {
+        "刺猬嘴硬"
+    } else if axis.shell <= 38.0 {
+        "直球奶狗"
+    } else {
+        "半傲娇"
+    };
+    let obs_lbl = if axis.obsession >= 66.0 {
+        "占有查岗"
+    } else if axis.obsession <= 38.0 {
+        "沉稳护短"
+    } else {
+        "粘人护短"
+    };
+    format!("底色：{}·{}", shell_lbl, obs_lbl)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PassphraseRitual {
+    pub phrase: String,
+    pub effect: String, // "break_cold_war" | "safe_harbor" | "recall_pinned"
+    #[serde(default)]
+    pub last_triggered_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RitualTriggerResult {
+    pub phrase: String,
+    pub effect: String,
+    pub feedback: String,
+    pub recalled_memory: Option<String>,
+}
+
+fn save_rituals_raw(db: &crate::memory::MemoryStore, list: &[PassphraseRitual]) {
+    if let Ok(json) = serde_json::to_string(list) {
+        db.set_kv(PASSPHRASE_KV_KEY, &json);
+    }
+}
+
+pub fn list_passphrase_rituals(db: &crate::memory::MemoryStore) -> Vec<PassphraseRitual> {
+    db.get_kv(PASSPHRASE_KV_KEY)
+        .and_then(|raw| serde_json::from_str::<Vec<PassphraseRitual>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_passphrase_ritual(
+    db: &crate::memory::MemoryStore,
+    phrase: &str,
+    effect: &str,
+) -> Result<Vec<PassphraseRitual>, String> {
+    let clean_phrase = phrase.trim();
+    let len = clean_phrase.chars().count();
+    if len < 2 || len > 24 {
+        return Err("暗号长度需在 2 到 24 个字符之间".to_string());
+    }
+    let clean_effect = match effect.trim() {
+        "break_cold_war" | "safe_harbor" | "recall_pinned" => effect.trim().to_string(),
+        _ => return Err("不支持的暗号效果类型".to_string()),
+    };
+
+    let mut list = list_passphrase_rituals(db);
+    if let Some(existing) = list.iter_mut().find(|r| r.phrase == clean_phrase) {
+        existing.effect = clean_effect;
+    } else {
+        if list.len() >= PASSPHRASE_MAX_COUNT {
+            return Err(format!("最多保存 {} 条双人暗号", PASSPHRASE_MAX_COUNT));
+        }
+        list.push(PassphraseRitual {
+            phrase: clean_phrase.to_string(),
+            effect: clean_effect,
+            last_triggered_ts: 0,
+        });
+    }
+    save_rituals_raw(db, &list);
+    Ok(list)
+}
+
+pub fn delete_passphrase_ritual(
+    db: &crate::memory::MemoryStore,
+    phrase: &str,
+) -> Vec<PassphraseRitual> {
+    let target = phrase.trim();
+    let mut list = list_passphrase_rituals(db);
+    list.retain(|r| r.phrase != target);
+    save_rituals_raw(db, &list);
+    list
+}
+
+/// 零 Token 双人暗号触发（15 分钟冷却，持久化于 kv_state["passphrase_rituals_v1"]）
+pub fn try_trigger_passphrase_ritual(
+    db: &crate::memory::MemoryStore,
+    hormones: &mut HormoneState,
+    user_text: &str,
+) -> Option<RitualTriggerResult> {
+    let trimmed = user_text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut list = list_passphrase_rituals(db);
+    if list.is_empty() {
+        return None;
+    }
+
+    let now_ts = Utc::now().timestamp();
+    let idx = list.iter().position(|r| {
+        let p = r.phrase.trim();
+        !p.is_empty()
+            && p.chars().count() >= 2
+            && (trimmed == p || trimmed.contains(p))
+            && now_ts.saturating_sub(r.last_triggered_ts) >= PASSPHRASE_COOLDOWN_SEC
+    })?;
+
+    let phrase = list[idx].phrase.clone();
+    let effect = list[idx].effect.clone();
+    list[idx].last_triggered_ts = now_ts;
+    save_rituals_raw(db, &list);
+
+    hormones.last_interaction_utc = Utc::now();
+    hormones.dnd_until_utc = None;
+
+    let (feedback, recalled_memory) = match effect.as_str() {
+        "break_cold_war" => {
+            hormones.cold_war_lock = 0;
+            hormones.interrogation_left = 0;
+            hormones.fake_block_until_utc = None;
+            hormones.perfunctory_streak = 0;
+            hormones.cortisol = clamp(hormones.cortisol - 32.0);
+            hormones.serotonin = clamp(hormones.serotonin + 24.0);
+            hormones.endorphin = clamp(hormones.endorphin + 22.0);
+            hormones.oxytocin = clamp(hormones.oxytocin + 14.0);
+            hormones.trust_base = clamp(hormones.trust_base + 1.0);
+            hormones.mood = MoodMode::Shy;
+            (
+                format!(
+                    "（听到「{}」瞬间愣住，耳尖泛红地松开了抱臂的手）……算你犯规，拿这个暗号破我防。行了，这次不跟你冷战了。",
+                    phrase
+                ),
+                None,
+            )
+        }
+        "safe_harbor" => {
+            hormones.interrogation_left = 0;
+            hormones.cold_war_lock = hormones.cold_war_lock.saturating_sub(2);
+            hormones.cortisol = clamp(hormones.cortisol - 24.0);
+            hormones.adrenaline = clamp(hormones.adrenaline - 26.0);
+            hormones.serotonin = clamp(hormones.serotonin + 26.0);
+            hormones.endorphin = clamp(hormones.endorphin + 24.0);
+            hormones.oxytocin = clamp(hormones.oxytocin + 18.0);
+            hormones.mood = MoodMode::Happy;
+            (
+                format!(
+                    "（立刻收起所有尖刺，安静靠过来）暗号「{}」已收到。今天不用撑着，我一直站在你这边。",
+                    phrase
+                ),
+                None,
+            )
+        }
+        "recall_pinned" => {
+            hormones.oxytocin = clamp(hormones.oxytocin + 12.0);
+            hormones.dopamine = clamp(hormones.dopamine + 12.0);
+            hormones.serotonin = clamp(hormones.serotonin + 10.0);
+            hormones.mood = MoodMode::Shy;
+            let pinned = db
+                .list_memories_archive("", "all", true, 6)
+                .into_iter()
+                .next()
+                .map(|m| m.content)
+                .or_else(|| db.pick_random_highlight().map(|h| h.content));
+            let msg = if let Some(ref mem) = pinned {
+                format!(
+                    "（听到「{}」，轻轻翻开压在最底层的书签）我一直替你留着这一条：「{}」。",
+                    phrase,
+                    mem.chars().take(60).collect::<String>()
+                )
+            } else {
+                format!(
+                    "（听到「{}」，耳根微热）置顶书签暂时还是空的……快告诉我一件你想让我永远记住的事。",
+                    phrase
+                )
+            };
+            (msg, pinned)
+        }
+        _ => return None,
+    };
+
+    Some(RitualTriggerResult {
+        phrase,
+        effect,
+        feedback,
+        recalled_memory,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn open_temp_store(tag: &str) -> (crate::memory::MemoryStore, PathBuf) {
+        let nanos = Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("lbd_emotion_test_{}_{}", tag, nanos));
+        let db_path = dir.join("test.db");
+        let (store, _) =
+            crate::memory::MemoryStore::open_with_archives(&db_path, vec![], vec![]).unwrap();
+        (store, dir)
+    }
+
+    #[test]
+    fn soul_axis_daily_cap_and_ritual_cooldown() {
+        let (db, dir) = open_temp_store("axis_ritual");
+
+        // 1. 验证单日 ±6.0 步长上限与安全底色钳制 [10, 90]
+        let base = load_soul_axis(&db);
+        let a1 = nudge_soul_axis(&db, 10.0, -12.0);
+        assert!((a1.shell - (base.shell + 6.0)).abs() < 1e-4);
+        assert!((a1.obsession - (base.obsession - 6.0)).abs() < 1e-4);
+        assert!(a1.daily_delta_shell <= 6.0 && a1.daily_delta_obsession >= -6.0);
+
+        // 同一天再次同向推动不得继续突破 6.0 上限
+        let a2 = nudge_soul_axis(&db, 5.0, -5.0);
+        assert!((a2.shell - a1.shell).abs() < 1e-4);
+        assert!((a2.obsession - a1.obsession).abs() < 1e-4);
+        assert!(format_soul_axis_prompt_line(&a2).chars().count() <= 18);
+
+        // 2. 跨 UTC 日期后应重置每日累计步长，允许继续演化且永远钳制在 10..=90
+        let yesterday = (Utc::now() - chrono::Duration::days(1))
+            .format("%Y-%m-%d")
+            .to_string();
+        let seeded = SoulAxisState {
+            shell: 88.0,
+            obsession: 12.0,
+            last_update_utc: yesterday,
+            daily_delta_shell: 6.0,
+            daily_delta_obsession: -6.0,
+        };
+        db.set_kv(SOUL_AXIS_KV_KEY, &serde_json::to_string(&seeded).unwrap());
+        let a3 = nudge_soul_axis(&db, 6.0, -6.0);
+        assert!((a3.shell - 90.0).abs() < 1e-4);
+        assert!((a3.obsession - 10.0).abs() < 1e-4);
+
+        // 3. 验证暗号触发与 15 分钟冷却
+        let list = save_passphrase_ritual(&db, "小狗乖乖", "break_cold_war").unwrap();
+        assert_eq!(list.len(), 1);
+        let mut h = HormoneState::default();
+        h.cold_war_lock = 3;
+        h.interrogation_left = 2;
+
+        let first = try_trigger_passphrase_ritual(&db, &mut h, "好了小狗乖乖别气了");
+        assert!(first.is_some());
+        assert_eq!(h.cold_war_lock, 0);
+        assert_eq!(h.interrogation_left, 0);
+        assert_eq!(h.mood, MoodMode::Shy);
+
+        // 冷却期内再次发送同一暗号必须返回 None
+        let second = try_trigger_passphrase_ritual(&db, &mut h, "小狗乖乖");
+        assert!(second.is_none());
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

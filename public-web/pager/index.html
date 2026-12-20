@@ -34,7 +34,44 @@
     .msg.a.show-os .os { display: block; }
     .meta { margin-top: 3px; font-size: 10px; color: rgba(255,255,255,.45); }
     .hint { text-align: center; font-size: 11px; color: #a1a1aa; padding: 4px 12px; }
-    form.bar { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(255,255,255,.08); background: rgba(13,8,20,.9); }
+    #snapBar { display: none; align-items: center; justify-content: space-between; gap: 6px; height: 38px; padding: 0 12px; border-bottom: 1px solid rgba(251,113,133,.18); background: linear-gradient(90deg, rgba(88,28,55,.45), rgba(20,12,30,.82)); font-size: 11.5px; color: #ffe4e6; white-space: nowrap; overflow: hidden; }
+    .snap-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+    .snap-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 999px; background: rgba(244,63,94,.22); border: 1px solid rgba(251,113,133,.36); color: #fda4af; font-size: 10.5px; font-weight: 600; }
+    .snap-bpm { flex-shrink: 0; color: #fb7185; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .snap-song { overflow: hidden; text-overflow: ellipsis; color: rgba(255,241,242,.78); font-size: 11px; }
+    .snap-pact { flex-shrink: 0; padding: 2px 7px; border-radius: 999px; background: rgba(251,191,36,.16); border: 1px solid rgba(251,191,36,.35); color: #fde68a; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+    .chip-row { align-self: center; max-width: 92%; font-size: 10.5px; color: rgba(253,164,175,.8); background: rgba(255,255,255,.04); border: 1px dashed rgba(251,113,133,.22); border-radius: 999px; padding: 3px 10px; }
+    .quick-bar { display: flex; gap: 6px; padding: 6px 10px 4px; overflow-x: auto; scrollbar-width: none; background: rgba(13,8,20,.88); border-top: 1px solid rgba(255,255,255,.07); }
+    .quick-bar::-webkit-scrollbar { display: none; }
+    .q-btn { flex: 1 0 auto; border: 1px solid rgba(251,113,133,.28); background: rgba(244,63,94,.1); color: #ffe4e6; border-radius: 999px; padding: 5px 10px; font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: transform .12s, opacity .15s; }
+    .q-btn:active { transform: scale(.94); }
+    .q-btn:disabled { opacity: .45; cursor: not-allowed; }
+    #hbOverlay { position: fixed; inset: 0; z-index: 90; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(10,4,10,.82); backdrop-filter: blur(8px); }
+    #hbOverlay.open { display: flex; }
+    #hbOverlay::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 48%, rgba(225,29,72,.38), rgba(136,19,55,.16) 44%, transparent 72%); animation: hbRadial var(--hb-dur, 720ms) ease-in-out infinite; }
+    .hb-card { position: relative; z-index: 1; width: 100%; max-width: 340px; border-radius: 24px; border: 1px solid rgba(251,113,133,.48); background: linear-gradient(160deg, rgba(38,10,24,.96), rgba(16,7,18,.98)); padding: 18px 20px 20px; text-align: center; box-shadow: 0 24px 64px rgba(0,0,0,.7), 0 0 36px rgba(225,29,72,.28); animation: hbShake var(--hb-dur, 720ms) ease-in-out infinite; }
+    .hb-note { font-size: 10px; color: rgba(253,164,175,.68); margin-bottom: 10px; letter-spacing: .3px; }
+    .hb-heart { font-size: 38px; line-height: 1; margin: 2px 0 8px; filter: drop-shadow(0 0 14px rgba(244,63,94,.7)); }
+    .hb-title { font-size: 17px; font-weight: 700; color: #ffe4e6; margin: 0 0 4px; }
+    .hb-bpm { font-size: 12.5px; color: #fb7185; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+    .hb-text { font-size: 13px; line-height: 1.55; color: rgba(255,241,242,.88); margin: 0 0 16px; }
+    .hb-calm { width: 100%; border: 0; border-radius: 16px; padding: 12px 14px; font-size: 14px; font-weight: 600; color: #fff; background: linear-gradient(135deg, #f43f5e, #e11d48); box-shadow: 0 8px 24px rgba(244,63,94,.38); cursor: pointer; }
+    .hb-calm:active { transform: scale(.97); }
+    @keyframes hbRadial {
+      0%, 100% { opacity: .28; transform: scale(.96); }
+      14% { opacity: 1; transform: scale(1.06); }
+      28% { opacity: .45; transform: scale(1); }
+      42% { opacity: .92; transform: scale(1.04); }
+      62% { opacity: .28; transform: scale(.97); }
+    }
+    @keyframes hbShake {
+      0%, 100% { transform: scale(1) translateY(0); }
+      14% { transform: scale(1.028) translateY(-1px); }
+      28% { transform: scale(.996) translateY(.5px); }
+      42% { transform: scale(1.018) translateY(-.5px); }
+      62% { transform: scale(1) translateY(0); }
+    }
+    form.bar { display: flex; gap: 8px; padding: 8px 12px 10px; background: rgba(13,8,20,.92); }
     form.bar input { flex: 1; border-radius: 14px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #fff; padding: 10px 13px; font-size: 14px; outline: none; }
     form.bar button { border: 0; border-radius: 14px; background: linear-gradient(135deg, #f43f5e, #db2777); color: #fff; font-weight: 600; padding: 0 18px; cursor: pointer; }
   </style>
@@ -57,13 +94,39 @@
     </section>
 
     <section id="chatScreen">
+      <div id="snapBar">
+        <div class="snap-left">
+          <span class="snap-badge" id="snapMood">待机</span>
+          <span class="snap-bpm" id="snapBpm">-- BPM</span>
+          <span class="snap-song" id="snapSong"></span>
+        </div>
+        <span class="snap-pact" id="snapPact" style="display:none"></span>
+      </div>
       <div class="hint" id="statusBar">端到端加密已开启 · 点六本豆气泡可偷看内心 OS</div>
       <div id="list"></div>
+      <div class="quick-bar" id="quickBar">
+        <button type="button" class="q-btn" data-cmd="knock_glass" data-label="敲玻璃">敲玻璃</button>
+        <button type="button" class="q-btn" data-cmd="tuck_in" data-label="哄睡">哄睡</button>
+        <button type="button" class="q-btn" data-cmd="toss_ball" data-label="抛球">抛球</button>
+        <button type="button" class="q-btn" data-cmd="check_in" data-label="查岗">查岗</button>
+        <button type="button" class="q-btn" data-cmd="night_pact_25m" data-label="25m护短">25m护短</button>
+      </div>
       <form class="bar" id="sendForm">
         <input id="msgInp" placeholder="给家里的六本豆发条传呼…" autocomplete="off" />
         <button type="submit">发送</button>
       </form>
     </section>
+  </div>
+
+  <div id="hbOverlay" role="dialog" aria-modal="true" aria-labelledby="hbTitle">
+    <div class="hb-card">
+      <div class="hb-note">诚实提示：心跳急救卡仅在打开或切回本页时生效</div>
+      <div class="hb-heart">❤</div>
+      <div class="hb-title" id="hbTitle">检测到心跳加速</div>
+      <div class="hb-bpm" id="hbBpm">-- BPM</div>
+      <p class="hb-text" id="hbText">家里的六本豆正在想你，轻触安抚一下它吧。</p>
+      <button type="button" class="hb-calm" id="hbCalmBtn">长按 / 轻触安抚</button>
+    </div>
   </div>
 
   <script src="./crypto.js"></script>
@@ -73,11 +136,177 @@
     let lastId = 0;
     let polling = false;
     let activeEs = null;
+    let initialLoaded = false;
+    let latestSnap = null;
+    let pactDeadlineMs = 0;
+    let pactTimer = null;
+    let pendingHeartbeat = null;
+    let hbAudioTimer = null;
+    let audioCtx = null;
+    let audioUnlocked = false;
+    const cmdCooldowns = new Map();
     const seen = new Set();
     const $ = (id) => document.getElementById(id);
 
+    const CMD_LABELS = {
+      knock_glass: "敲玻璃",
+      tuck_in: "哄睡",
+      toss_ball: "抛球",
+      check_in: "查岗",
+      night_pact_25m: "25m护短",
+      calm_heartbeat: "安抚心跳",
+    };
+
+    function unlockAudio() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().then(() => { audioUnlocked = true; }).catch(() => {});
+        } else {
+          audioUnlocked = true;
+        }
+      } catch {}
+    }
+
+    function playLubDubOnce() {
+      if (!audioUnlocked || !audioCtx || audioCtx.state !== "running") return;
+      try {
+        const now = audioCtx.currentTime;
+        const beat = (offset, f0, f1, peak) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(f0, now + offset);
+          osc.frequency.exponentialRampToValueAtTime(f1, now + offset + 0.12);
+          gain.gain.setValueAtTime(0.0001, now + offset);
+          gain.gain.linearRampToValueAtTime(peak, now + offset + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.16);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.18);
+        };
+        beat(0, 58, 38, 0.22);
+        beat(0.18, 52, 34, 0.18);
+      } catch {}
+    }
+
+    function stopHeartbeatFx() {
+      if (hbAudioTimer) {
+        clearInterval(hbAudioTimer);
+        hbAudioTimer = null;
+      }
+      $("hbOverlay").classList.remove("open");
+    }
+
+    function showHeartbeatOverlay(item) {
+      if (!item) return;
+      if (document.visibilityState !== "visible") {
+        pendingHeartbeat = item;
+        return;
+      }
+      pendingHeartbeat = null;
+      const p = item.payload || {};
+      const bpmRaw = Number(p.heart_rate_bpm || p.bpm || item.heart_rate_bpm || item.bpm || 108);
+      const bpm = Number.isFinite(bpmRaw) ? Math.max(52, Math.min(180, Math.round(bpmRaw))) : 108;
+      const beatMs = Math.max(420, Math.min(1200, Math.round(60000 / bpm)));
+      $("hbOverlay").style.setProperty("--hb-dur", beatMs + "ms");
+      $("hbBpm").textContent = `${bpm} BPM`;
+      $("hbText").textContent = item.text || p.note || "家里的六本豆心跳有点快，轻触安抚一下它吧。";
+      $("hbOverlay").classList.add("open");
+      try { navigator.vibrate?.([70, 90, 120]); } catch {}
+      if (hbAudioTimer) clearInterval(hbAudioTimer);
+      playLubDubOnce();
+      hbAudioTimer = setInterval(() => {
+        if (document.visibilityState === "visible" && $("hbOverlay").classList.contains("open")) {
+          playLubDubOnce();
+        }
+      }, beatMs);
+    }
+
+    function normalizeDeadlineMs(val) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return n < 1e12 ? n * 1000 : n;
+    }
+
+    function renderPactCountdown() {
+      const el = $("snapPact");
+      if (!pactDeadlineMs) {
+        el.style.display = "none";
+        return;
+      }
+      const rem = Math.max(0, Math.floor((pactDeadlineMs - Date.now()) / 1000));
+      if (rem <= 0) {
+        el.style.display = "none";
+        pactDeadlineMs = 0;
+        if (pactTimer) {
+          clearInterval(pactTimer);
+          pactTimer = null;
+        }
+        return;
+      }
+      const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+      const ss = String(rem % 60).padStart(2, "0");
+      el.textContent = `护短 ${mm}:${ss}`;
+      el.style.display = "inline-block";
+    }
+
+    function updateSnapBar(item) {
+      const p = item.payload || {};
+      latestSnap = p;
+      const mood = p.mood || item.mood || "在线";
+      const bpmRaw = p.heart_rate_bpm ?? p.bpm ?? item.heart_rate_bpm ?? item.bpm;
+      const song = p.track_title || p.song_title || p.song || item.track_title || item.song_title || "";
+      $("snapMood").textContent = String(mood);
+      $("snapBpm").textContent = bpmRaw ? `${Math.round(Number(bpmRaw))} BPM` : "-- BPM";
+      $("snapSong").textContent = song ? `♪ ${song}` : "";
+      const dl = normalizeDeadlineMs(p.pact_deadline_ts ?? item.pact_deadline_ts);
+      if (dl > Date.now()) {
+        pactDeadlineMs = dl;
+        if (!pactTimer) pactTimer = setInterval(renderPactCountdown, 1000);
+      } else if (p.pact_deadline_ts !== undefined) {
+        pactDeadlineMs = 0;
+      }
+      renderPactCountdown();
+      $("snapBar").style.display = "flex";
+    }
+
+    function appendChip(id, label) {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const chip = document.createElement("div");
+      chip.className = "chip-row";
+      chip.textContent = label;
+      $("list").appendChild(chip);
+      $("list").scrollTop = $("list").scrollHeight;
+    }
+
     function appendMsg(id, item) {
       if (seen.has(id)) return;
+      const kind = item.kind || "chat";
+      if (kind === "status_snap") {
+        seen.add(id);
+        updateSnapBar(item);
+        return;
+      }
+      if (kind === "heartbeat") {
+        seen.add(id);
+        const rawTs = Number(item.payload?.ts || 0);
+        const tsMs = rawTs ? normalizeDeadlineMs(rawTs) : 0;
+        const isRecent = tsMs > 0 ? (Date.now() - tsMs < 10 * 60 * 1000) : initialLoaded;
+        if (isRecent) showHeartbeatOverlay(item);
+        return;
+      }
+      if (kind === "cmd") {
+        const cmdName = item.payload?.cmd || "";
+        const label = CMD_LABELS[cmdName] || item.text || cmdName || "指令";
+        const dir = item.role === "user" ? "已发送" : "桌面同步";
+        appendChip(id, `${dir} · ${label}${item.ts ? " · " + item.ts : ""}`);
+        return;
+      }
       seen.add(id);
       const div = document.createElement("div");
       div.className = "msg " + (item.role === "user" ? "u" : "a");
@@ -99,6 +328,66 @@
       $("list").scrollTop = $("list").scrollHeight;
     }
 
+    async function sendCipherPayload(obj) {
+      if (!creds) return null;
+      const cipher = LbdCrypto.sealJson(creds.key, obj);
+      const r = await fetch(`${API}/pager/${creds.mailboxId}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cipher }),
+      });
+      if (!r.ok) {
+        const err = new Error(`HTTP ${r.status}`);
+        err.status = r.status;
+        throw err;
+      }
+      return await r.json();
+    }
+
+    async function sendCmd(cmd, label, extraPayload) {
+      if (!creds) return;
+      unlockAudio();
+      const nowMs = Date.now();
+      const readyAt = cmdCooldowns.get(cmd) || 0;
+      if (cmd !== "calm_heartbeat" && nowMs < readyAt) return;
+      if (cmd !== "calm_heartbeat") {
+        cmdCooldowns.set(cmd, nowMs + 10000);
+        const btn = document.querySelector(`.q-btn[data-cmd="${cmd}"]`);
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = `${label} 10s`;
+          let left = 10;
+          const iv = setInterval(() => {
+            left -= 1;
+            if (left <= 0) {
+              clearInterval(iv);
+              btn.disabled = false;
+              btn.textContent = label;
+            } else {
+              btn.textContent = `${label} ${left}s`;
+            }
+          }, 1000);
+        }
+      }
+      const now = new Date().toTimeString().slice(0, 5);
+      const obj = {
+        role: "user",
+        kind: "cmd",
+        text: label || CMD_LABELS[cmd] || cmd,
+        payload: Object.assign({ cmd }, extraPayload || {}),
+        ts: now,
+      };
+      try {
+        const d = await sendCipherPayload(obj);
+        appendMsg(d.id, obj);
+        $("statusBar").textContent = `已加密发送指令「${obj.text}」`;
+        void poll();
+      } catch (err) {
+        $("dot").style.background = "#fbbf24";
+        $("statusBar").textContent = err?.status ? `指令发送失败（HTTP ${err.status}）` : "网络波动，指令未送达";
+      }
+    }
+
     async function poll() {
       if (!creds || polling) return;
       polling = true;
@@ -111,6 +400,7 @@
           const plain = LbdCrypto.openJson(creds.key, it.cipher);
           if (plain) appendMsg(it.id, plain);
         }
+        initialLoaded = true;
         $("dot").style.background = "#34d399";
       } catch {
         $("dot").style.background = "#fbbf24";
@@ -139,6 +429,7 @@
 
     async function activateSession(derived) {
       creds = derived;
+      initialLoaded = false;
       try {
         localStorage.removeItem("lbd_pager_pass");
         sessionStorage.setItem("lbd_pager_session_v2", JSON.stringify({
@@ -150,6 +441,7 @@
       $("lockScreen").style.display = "none";
       $("chatScreen").style.display = "flex";
       $("logoutBtn").style.display = "inline-block";
+      $("snapBar").style.display = latestSnap ? "flex" : "none";
       lastId = 0;
       seen.clear();
       $("list").innerHTML = "";
@@ -169,6 +461,7 @@
     }
 
     async function unlock(pass) {
+      unlockAudio();
       $("unlockBtn").disabled = true;
       $("unlockBtn").textContent = "正在本地高强度派生密钥…";
       await new Promise((r) => setTimeout(r, 20));
@@ -195,6 +488,14 @@
 
     $("logoutBtn").onclick = () => {
       closeSSE();
+      stopHeartbeatFx();
+      if (pactTimer) {
+        clearInterval(pactTimer);
+        pactTimer = null;
+      }
+      pactDeadlineMs = 0;
+      latestSnap = null;
+      $("snapBar").style.display = "none";
       try {
         localStorage.removeItem("lbd_pager_pass");
         sessionStorage.removeItem("lbd_pager_session_v2");
@@ -205,44 +506,49 @@
       $("logoutBtn").style.display = "none";
     };
 
+    $("quickBar").addEventListener("click", (e) => {
+      const btn = e.target.closest(".q-btn");
+      if (!btn) return;
+      void sendCmd(btn.dataset.cmd, btn.dataset.label);
+    });
+
+    $("hbCalmBtn").onclick = () => {
+      unlockAudio();
+      stopHeartbeatFx();
+      void sendCmd("calm_heartbeat", "安抚心跳");
+    };
+
     $("sendForm").onsubmit = async (e) => {
       e.preventDefault();
+      unlockAudio();
       const text = $("msgInp").value.trim();
       if (!text || !creds) return;
       $("msgInp").value = "";
       const now = new Date().toTimeString().slice(0, 5);
-      let cipher = "";
-      try {
-        cipher = LbdCrypto.sealJson(creds.key, { role: "user", text, ts: now });
-      } catch (err) {
-        $("msgInp").value = text;
-        $("statusBar").textContent = String(err);
-        return;
-      }
+      const obj = { role: "user", kind: "chat", text, ts: now };
       $("statusBar").textContent = "正在加密投递给家里的六本豆…";
       try {
-        const r = await fetch(`${API}/pager/${creds.mailboxId}/send`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cipher }),
-        });
-        if (r.ok) {
-          const d = await r.json();
-          // 不直接跳变 lastId，先渲染本条并触发 poll 按序拉取并发回复，避免跳过电脑端刚发的消息
-          appendMsg(d.id, { role: "user", text, ts: now });
-          $("statusBar").textContent = "已加密送达，等待家里电脑的六本豆回复…";
-          void poll();
-        } else {
-          $("msgInp").value = text;
-          $("dot").style.background = "#fbbf24";
-          $("statusBar").textContent = `发送失败（HTTP ${r.status}），已为你保留刚才输入的话`;
-        }
-      } catch {
+        const d = await sendCipherPayload(obj);
+        appendMsg(d.id, obj);
+        $("statusBar").textContent = "已加密送达，等待家里电脑的六本豆回复…";
+        void poll();
+      } catch (err) {
         $("msgInp").value = text;
         $("dot").style.background = "#fbbf24";
-        $("statusBar").textContent = "网络波动未送达，已为你保留刚才输入的话";
+        $("statusBar").textContent = err?.status
+          ? `发送失败（HTTP ${err.status}），已为你保留刚才输入的话`
+          : "网络波动未送达，已为你保留刚才输入的话";
       }
     };
+
+    document.addEventListener("pointerdown", unlockAudio, { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      renderPactCountdown();
+      if (document.visibilityState === "visible") {
+        if (pendingHeartbeat) showHeartbeatOverlay(pendingHeartbeat);
+        void poll();
+      }
+    });
 
     setInterval(poll, 4500);
     try {

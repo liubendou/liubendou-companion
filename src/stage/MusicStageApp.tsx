@@ -35,6 +35,9 @@ import {
   type StageThemeId,
 } from "./lyrics";
 import { useTauriEvents } from "../lib/useTauriEvents";
+import { PetSoundEngine } from "../pet/soundFx";
+import { renderPolaroidCardDataUrl } from "../pet/polaroidCard";
+import { PolaroidCaptureModal } from "../components/PolaroidCaptureModal";
 
 interface LocalTrack {
   id: string;
@@ -142,6 +145,14 @@ export const MusicStageApp: React.FC = () => {
   const [imprints, setImprints] = useState<SongMemory[]>([]);
   const [quickInput, setQuickInput] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
+  const [polaroidPrompt, setPolaroidPrompt] = useState<{
+    caption: string;
+    osLine: string;
+    mood: string;
+  } | null>(null);
+  const [polaroidOpen, setPolaroidOpen] = useState(false);
+  const [polaroidDataUrl, setPolaroidDataUrl] = useState<string | null>(null);
+  const [polaroidCaption, setPolaroidCaption] = useState("");
 
   const [foliaUrl, setFoliaUrl] = useState("http://127.0.0.1:32107");
   const [foliaToken, setFoliaToken] = useState("");
@@ -169,6 +180,9 @@ export const MusicStageApp: React.FC = () => {
   const lastExtTrackRef = useRef<string>("");
   const extStartWallRef = useRef<number>(Date.now());
   const rewindCountRef = useRef<number>(0);
+  const lastLocalReplyRef = useRef<string>("");
+  const petImgRef = useRef<HTMLImageElement | null>(null);
+  const polaroidTimerRef = useRef<number | null>(null);
 
   const basePalette = useMemo(() => MOOD_PALETTES[mood] ?? MOOD_PALETTES.tsundere, [mood]);
 
@@ -220,6 +234,46 @@ export const MusicStageApp: React.FC = () => {
     setFlashOs(text);
     window.setTimeout(() => setFlashOs((cur) => (cur === text ? null : cur)), 2300);
   }, []);
+
+  const showPolaroidHint = useCallback((caption: string, osLine: string, targetMood: string) => {
+    setPolaroidPrompt({ caption, osLine, mood: targetMood });
+    if (polaroidTimerRef.current) window.clearTimeout(polaroidTimerRef.current);
+    polaroidTimerRef.current = window.setTimeout(() => {
+      setPolaroidPrompt((cur) => (cur?.caption === caption ? null : cur));
+    }, 9000);
+  }, []);
+
+  const openStagePolaroid = useCallback(
+    (caption: string, osLine?: string, targetMood?: string) => {
+      const m = targetMood || mood;
+      const scratch = document.createElement("canvas");
+      scratch.width = 220;
+      scratch.height = 220;
+      const sctx = scratch.getContext("2d");
+      if (sctx && petImgRef.current && petImgRef.current.complete && petImgRef.current.naturalWidth > 0) {
+        sctx.drawImage(petImgRef.current, 10, 10, 200, 200);
+      }
+      const url = renderPolaroidCardDataUrl({
+        petCanvas: scratch,
+        mood: m,
+        heartRate: bpm,
+        caption,
+        osLine,
+        trackTitle: title,
+        trackArtist: artist,
+        accentColor: palette.accent,
+      });
+      scratch.width = 0;
+      scratch.height = 0;
+      if (url) {
+        setPolaroidCaption(caption);
+        setPolaroidDataUrl(url);
+        setPolaroidOpen(true);
+        setPolaroidPrompt(null);
+      }
+    },
+    [mood, bpm, title, artist, palette.accent],
+  );
 
   const loadExternalTrack = useCallback(async (raw: string, rep: number) => {
     const clean = raw.split(" · ")[0].trim();
@@ -323,7 +377,10 @@ export const MusicStageApp: React.FC = () => {
         audioRef.current?.pause();
         pianoRef.current?.stop();
         if (p.action === "jealous_pause") {
-          setJealousPause(p.reason || "别听歌了，先看我一眼。");
+          const reason = p.reason || "别听歌了，先看我一眼。";
+          PetSoundEngine.shared().playVinylScratchStop();
+          setJealousPause(reason);
+          showPolaroidHint(reason, "你敢把视线移开，我就把唱片停了。", "yandere");
         }
       } else if (p.action === "next") {
         if (curList.length > 1) {
@@ -349,6 +406,19 @@ export const MusicStageApp: React.FC = () => {
     },
     "stage-wallpaper-changed": (ev) => {
       setWallpaperPinned(Boolean(ev.payload));
+    },
+    "chat-turn-synced": (ev) => {
+      const p = ev.payload as {
+        reply?: string;
+        inner_os?: string;
+        mood?: string;
+        heart_rate_bpm?: number;
+      };
+      if (typeof p.heart_rate_bpm === "number") setBpm(p.heart_rate_bpm);
+      if (p.mood) setMood(p.mood);
+      if (p.reply && p.reply !== lastLocalReplyRef.current) {
+        showBubble({ reply: p.reply, inner_os: p.inner_os || "", mood: p.mood || mood }, 8000);
+      }
     },
   });
 
@@ -384,6 +454,7 @@ export const MusicStageApp: React.FC = () => {
     return () => {
       cancelled = true;
       if (chromeTimerRef.current) window.clearTimeout(chromeTimerRef.current);
+      if (polaroidTimerRef.current) window.clearTimeout(polaroidTimerRef.current);
       pianoRef.current?.stop();
       audioRef.current?.pause();
       if (audioCtxRef.current) {
@@ -525,7 +596,9 @@ export const MusicStageApp: React.FC = () => {
             setPlaying(false);
             audioRef.current?.pause();
             if (sourceMode === "external") void invoke("control_external_media", { action: "pause" });
+            PetSoundEngine.shared().playVinylScratchStop();
             setJealousPause(rx.reply);
+            showPolaroidHint(rx.reply, rx.inner_os || "不许一直盯着那句歌词。", rx.mood || "yandere");
           }
         }
       } catch {
@@ -717,6 +790,11 @@ export const MusicStageApp: React.FC = () => {
           inner_os: "又多了一首只属于我们两个人的歌。",
           mood: "shy",
         });
+        showPolaroidHint(
+          lyr ? `停在「${lyr}」` : `《${title}》盖章留念`,
+          "又多了一首只属于我们两个人的歌。",
+          mood,
+        );
       }
     } catch {
       // ignore
@@ -731,11 +809,19 @@ export const MusicStageApp: React.FC = () => {
     setSendingChat(true);
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const res = await invoke<{ reply: string; inner_os: string; mood: string }>("send_message", {
+      // 注：lib.rs:796-810 在 stream_id==None 且 persist_user==true 时已自动广播 chat-turn-synced 回主窗，避免前端双发
+      const res = await invoke<{
+        reply: string;
+        inner_os: string;
+        mood: string;
+        heart_rate_bpm?: number;
+      }>("send_message", {
         text: txt,
       });
+      lastLocalReplyRef.current = res.reply;
       showBubble({ reply: res.reply, inner_os: res.inner_os, mood: res.mood }, 9000);
       setMood(res.mood);
+      if (typeof res.heart_rate_bpm === "number") setBpm(res.heart_rate_bpm);
     } catch {
       showBubble({ reply: "刚才走神了一下，再说一遍嘛。", inner_os: "", mood: "pout" });
     } finally {
@@ -1024,10 +1110,47 @@ export const MusicStageApp: React.FC = () => {
           >
             <span>{jealousPause}</span>
             <button
+              onClick={() => openStagePolaroid(jealousPause, "抓包吃醋急停瞬间。", "yandere")}
+              className="cursor-pointer rounded-lg border border-rose-300/45 bg-rose-950/60 px-2.5 py-1 text-[11px] font-medium text-rose-100 hover:bg-rose-800/60"
+            >
+              定格拍立得
+            </button>
+            <button
               onClick={() => void togglePlay()}
               className="cursor-pointer rounded-lg bg-rose-500/35 px-2.5 py-1 text-[11px] font-medium hover:bg-rose-500/55"
             >
               继续放
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 轻量定格黑胶纪念卡提示条 */}
+      <AnimatePresence>
+        {polaroidPrompt && !jealousPause && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            className="absolute bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-amber-300/45 bg-[#160f1e]/92 px-3.5 py-1.5 text-[11px] text-amber-100 shadow-xl backdrop-blur-md"
+          >
+            <span>✦ 定格黑胶纪念卡已就绪</span>
+            <button
+              type="button"
+              onClick={() =>
+                openStagePolaroid(polaroidPrompt.caption, polaroidPrompt.osLine, polaroidPrompt.mood)
+              }
+              className="cursor-pointer rounded-full bg-amber-300/25 px-2.5 py-0.5 font-medium text-amber-100 hover:bg-amber-300/40"
+            >
+              显影查看
+            </button>
+            <button
+              type="button"
+              onClick={() => setPolaroidPrompt(null)}
+              className="cursor-pointer text-zinc-400 hover:text-white"
+              aria-label="关闭纪念卡提示"
+            >
+              ×
             </button>
           </motion.div>
         )}
@@ -1178,6 +1301,7 @@ export const MusicStageApp: React.FC = () => {
             </button>
           </form>
           <img
+            ref={petImgRef}
             src={petSprite}
             alt="陪听六本豆"
             onClick={() =>
@@ -1334,6 +1458,15 @@ export const MusicStageApp: React.FC = () => {
           </motion.aside>
         )}
       </AnimatePresence>
+
+      <PolaroidCaptureModal
+        open={polaroidOpen}
+        dataUrl={polaroidDataUrl}
+        caption={polaroidCaption}
+        mood={mood}
+        onClose={() => setPolaroidOpen(false)}
+        onRetake={() => openStagePolaroid(polaroidCaption || `《${title}》留念`, undefined, mood)}
+      />
     </div>
   );
 };

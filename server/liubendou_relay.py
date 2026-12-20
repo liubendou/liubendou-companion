@@ -26,6 +26,7 @@ MAX_PAGER_BYTES = 16 * 1024
 
 RE_MAILBOX = re.compile(r"^[0-9a-f]{16,64}$")
 RE_CODE = re.compile(r"^[A-Z0-9]{8}$")
+ALLOWED_CARD_KINDS = {"note", "snack_bomb", "jealous_stamp", "night_owl_badge"}
 
 os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 DB_LOCK = threading.Lock()
@@ -57,11 +58,23 @@ def open_db() -> sqlite3.Connection:
             from_name TEXT NOT NULL,
             message TEXT NOT NULL,
             mood TEXT NOT NULL DEFAULT 'happy',
+            card_kind TEXT NOT NULL DEFAULT 'note',
+            stamp TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_friend_code ON friend_cards(to_code, id);
         """
     )
+    # v0.13.0 幂等迁移 friend_cards：新增 card_kind 与 stamp（兼容旧库）
+    for alter_sql in (
+        "ALTER TABLE friend_cards ADD COLUMN card_kind TEXT NOT NULL DEFAULT 'note'",
+        "ALTER TABLE friend_cards ADD COLUMN stamp TEXT NOT NULL DEFAULT ''",
+    ):
+        try:
+            conn.execute(alter_sql)
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
     return conn
 
 
@@ -199,7 +212,7 @@ class RelayHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
 
         if path == "/api/health":
-            self._send_json(200, {"ok": True, "service": "liubendou-relay", "version": "0.11.0"})
+            self._send_json(200, {"ok": True, "service": "liubendou-relay", "version": "0.13.0"})
             return
 
         if not allow_rate(self._client_ip(), 180, 60.0):
@@ -261,10 +274,21 @@ class RelayHandler(BaseHTTPRequestHandler):
             with DB_LOCK:
                 CONN.execute("DELETE FROM friend_cards WHERE created_at < ?", (cutoff,))
                 rows = CONN.execute(
-                    "SELECT id, from_name, message, mood, created_at FROM friend_cards WHERE to_code = ? AND id > ? ORDER BY id ASC LIMIT 30",
+                    "SELECT id, from_name, message, mood, card_kind, stamp, created_at FROM friend_cards WHERE to_code = ? AND id > ? ORDER BY id ASC LIMIT 30",
                     (code, after),
                 ).fetchall()
-            items = [{"id": r[0], "from_name": r[1], "message": r[2], "mood": r[3], "ts": r[4]} for r in rows]
+            items = [
+                {
+                    "id": r[0],
+                    "from_name": r[1],
+                    "message": r[2],
+                    "mood": r[3],
+                    "card_kind": r[4] or "note",
+                    "stamp": r[5] or "",
+                    "ts": r[6],
+                }
+                for r in rows
+            ]
             self._send_json(200, {"items": items})
             return
 
@@ -370,6 +394,9 @@ class RelayHandler(BaseHTTPRequestHandler):
             from_name = str(data.get("from_name", "隔壁小狗")).strip()[:24]
             message = str(data.get("message", "")).strip()[:100]
             mood = str(data.get("mood", "happy")).strip()[:16]
+            raw_kind = str(data.get("card_kind", "note")).strip()
+            card_kind = raw_kind if raw_kind in ALLOWED_CARD_KINDS else "note"
+            stamp = str(data.get("stamp", "")).strip()[:12]
             if not RE_CODE.match(code) or not message:
                 self._send_json(400, {"error": "invalid_fields"})
                 return
@@ -378,8 +405,8 @@ class RelayHandler(BaseHTTPRequestHandler):
             with DB_LOCK:
                 CONN.execute("DELETE FROM friend_cards WHERE created_at < ?", (cutoff,))
                 cur = CONN.execute(
-                    "INSERT INTO friend_cards (to_code, from_name, message, mood, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (code, from_name, message, mood, now),
+                    "INSERT INTO friend_cards (to_code, from_name, message, mood, card_kind, stamp, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (code, from_name, message, mood, card_kind, stamp, now),
                 )
                 cid = cur.lastrowid
                 CONN.commit()

@@ -1,9 +1,26 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { RoamerFrame } from "../lib/v7Types";
 import { useTauriEvents } from "../lib/useTauriEvents";
 
-const DEFAULT_FRAME: RoamerFrame = {
+export type RoamerExtendedState =
+  | RoamerFrame["state"]
+  | "ledge_hang"
+  | "wall_peek"
+  | "hide_seek";
+
+export interface RoamerFrameV12 extends Omit<RoamerFrame, "state"> {
+  state: RoamerExtendedState;
+  mode?: RoamerExtendedState | string;
+  peeking_part?: "ear" | "tail" | null;
+  hide_progress?: number;
+  hide_revealed?: boolean;
+  ledge_danger?: number;
+  audio_beat?: boolean;
+  audio_peak?: number;
+}
+
+const DEFAULT_FRAME: RoamerFrameV12 = {
   state: "patrol",
   facing: -1,
   mood: "tsundere",
@@ -23,6 +40,12 @@ const DEFAULT_FRAME: RoamerFrame = {
   bundle: false,
   yarn_x: null,
   yarn_y: null,
+  peeking_part: null,
+  hide_progress: 0,
+  hide_revealed: false,
+  ledge_danger: 0,
+  audio_beat: false,
+  audio_peak: 0,
 };
 
 interface PawPrint {
@@ -31,15 +54,26 @@ interface PawPrint {
 }
 
 export const RoamerOverlay: React.FC = () => {
-  const [frame, setFrame] = useState<RoamerFrame>(DEFAULT_FRAME);
+  const [frame, setFrame] = useState<RoamerFrameV12>(DEFAULT_FRAME);
   const [paws, setPaws] = useState<PawPrint[]>([]);
+  const [docHidden, setDocHidden] = useState(false);
+  const [beatPulseSeq, setBeatPulseSeq] = useState(0);
   const lastPawRef = useRef<number>(0);
   const downTimeRef = useRef<number>(0);
 
+  useEffect(() => {
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
   useTauriEvents({
     "roamer-frame": (ev) => {
-      const f = ev.payload as RoamerFrame;
+      const f = ev.payload as RoamerFrameV12;
       setFrame(f);
+      if (f.audio_beat || (typeof f.audio_peak === "number" && f.audio_peak > 0.08)) {
+        setBeatPulseSeq((s) => s + 1);
+      }
       if (
         f.paw_seq !== lastPawRef.current &&
         (f.state === "patrol" || f.state === "runaway" || f.state === "yarn")
@@ -98,21 +132,54 @@ export const RoamerOverlay: React.FC = () => {
     }
   };
 
+  const activeMode: RoamerExtendedState =
+    frame.mode === "ledge_hang" || frame.mode === "wall_peek" || frame.mode === "hide_seek"
+      ? frame.mode
+      : frame.state;
+  const isLedgeHang = activeMode === "ledge_hang";
+  const isWallPeek = activeMode === "wall_peek";
+  const isHideSeek = activeMode === "hide_seek";
+  const isHideRevealed = isHideSeek && Boolean(frame.hide_revealed);
+  const hideProgress = Math.max(0, Math.min(1, frame.hide_progress ?? 0));
+  const ledgeDanger = Math.max(0, Math.min(1, frame.ledge_danger ?? 0));
+  const audioPeak = Math.max(0, Math.min(1, frame.audio_peak ?? 0));
+  const showAudioRing = !docHidden && (Boolean(frame.audio_beat) || audioPeak > 0.08);
+  const peekPart = frame.peeking_part ?? "ear";
+
   const spriteMood = frame.asleep
     ? "sleepy"
-    : frame.state === "dragged" || frame.state === "runaway"
-      ? "pout"
-      : frame.state === "yarn"
-        ? "happy"
-        : ["happy", "pout", "shy", "sleepy", "tsundere", "yandere"].includes(frame.mood)
-          ? frame.mood
-          : "tsundere";
+    : isHideRevealed
+      ? "shy"
+      : isLedgeHang || frame.state === "dragged" || frame.state === "runaway"
+        ? "pout"
+        : frame.state === "yarn"
+          ? "happy"
+          : ["happy", "pout", "shy", "sleepy", "tsundere", "yandere"].includes(frame.mood)
+            ? frame.mood
+            : "tsundere";
 
   // 眼神/头部跟随真实鼠标光标微偏转
   const headTilt = Math.max(-9, Math.min(9, frame.gaze_x * 9));
   const gazeShiftX = frame.gaze_x * 3.5;
   const gazeShiftY = frame.gaze_y * 2.5;
   const beatDur = `${Math.max(0.45, Math.min(1.3, 60 / Math.max(55, frame.bpm))).toFixed(2)}s`;
+
+  // 剪裁遮罩：wall_peek 露半张脸；hide_seek 未揭晓时只露 32% 耳尖或尾尖
+  const spriteClipPath = isWallPeek
+    ? frame.facing >= 0
+      ? "inset(0 44% 0 0)"
+      : "inset(0 0 0 44%)"
+    : isHideSeek && !isHideRevealed
+      ? peekPart === "tail"
+        ? frame.facing >= 0
+          ? "inset(36% 68% 6% 0)"
+          : "inset(36% 0 6% 68%)"
+        : "inset(0 18% 68% 18%)"
+      : "inset(0 0 0 0)";
+
+  const ringRadius = 15;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringDashOffset = ringCircumference * (1 - hideProgress);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-transparent select-none">
@@ -152,8 +219,51 @@ export const RoamerOverlay: React.FC = () => {
         )}
       </AnimatePresence>
 
+      {/* 悬崖倒挂危险提示条 */}
+      <AnimatePresence>
+        {isLedgeHang && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            style={{ left: "50%", top: 58, transform: "translateX(-50%)" }}
+            className="pointer-events-none absolute z-30 flex flex-col items-center gap-1"
+          >
+            <span className="rounded-full border border-rose-300/65 bg-rose-950/90 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-rose-100">
+              快托一把！
+            </span>
+            <div className="h-1.5 w-24 overflow-hidden rounded-full border border-rose-300/40 bg-black/60">
+              <div
+                style={{
+                  transform: `scaleX(${ledgeDanger})`,
+                  transformOrigin: "left",
+                }}
+                className="h-full w-full bg-gradient-to-r from-amber-300 via-rose-400 to-red-600 transition-transform duration-100"
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 脚底音频踩点轻盈声波脉冲环（纯 CSS，零 shadowBlur，隐藏时停帧） */}
+      {showAudioRing && (
+        <span
+          key={beatPulseSeq}
+          aria-hidden
+          style={{
+            left: 122,
+            top: 172,
+            width: 76,
+            height: 22,
+            transform: `scale(${(0.92 + audioPeak * 0.65).toFixed(3)})`,
+            opacity: Math.max(0.28, Math.min(0.85, 0.3 + audioPeak * 0.6)),
+          }}
+          className="pointer-events-none absolute z-0 rounded-full border border-amber-300/75 transition-transform duration-150 ease-out"
+        />
+      )}
+
       {/* 脚底接地柔和阴影 */}
-      {frame.state !== "dragged" && (
+      {frame.state !== "dragged" && !isLedgeHang && (
         <div
           aria-hidden
           style={{
@@ -168,37 +278,103 @@ export const RoamerOverlay: React.FC = () => {
       )}
 
       {/* 活体物理小狗本体（脚底锚点：x=160, y=188） */}
-      <div
+      <motion.div
         onMouseDown={(e) => void handleMouseDown(e)}
         onMouseUp={() => void handleMouseUp()}
         onDoubleClick={() => void handleDoubleClick()}
         onContextMenu={(e) => void handleContextMenu(e)}
+        animate={
+          isHideRevealed
+            ? { scale: [0.88, 1.18, 1], y: [8, -16, 0] }
+            : isLedgeHang && !docHidden
+              ? { y: [0, 3, -1, 2, 0] }
+              : undefined
+        }
+        transition={
+          isHideRevealed
+            ? { type: "spring", stiffness: 520, damping: 18 }
+            : isLedgeHang
+              ? { duration: 0.32, repeat: Infinity, ease: "easeInOut" }
+              : undefined
+        }
         style={{
           left: 160 - 52,
-          top: 188 - 102,
+          top: isLedgeHang ? 88 : 188 - 102,
           width: 104,
           height: 104,
-          transformOrigin: frame.state === "dragged" ? "50% 18%" : "50% 96%",
+          transformOrigin: frame.state === "dragged" || isLedgeHang ? "50% 18%" : "50% 96%",
           transform: `translate(${gazeShiftX.toFixed(1)}px, ${gazeShiftY.toFixed(1)}px) rotate(${(
-            frame.swing_deg + (frame.state === "dragged" ? 0 : headTilt * 0.45)
+            frame.swing_deg + (frame.state === "dragged" || isLedgeHang ? 0 : headTilt * 0.45)
           ).toFixed(1)}deg) scale(${(frame.facing * frame.squash_x).toFixed(3)}, ${frame.squash_y.toFixed(3)})`,
           transition: frame.state === "dragged" ? "transform 40ms linear" : "transform 90ms ease-out",
         }}
         className="absolute z-10 cursor-grab active:cursor-grabbing"
         title="点击摸头/挽留 · 右键丢毛线球 · 按住拎后颈 · 双击回主窗"
       >
+        {/* 悬崖倒挂：双爪紧抠上沿 + 短腿高频乱蹬 */}
+        {isLedgeHang && (
+          <>
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -top-2 left-1/2 z-20 flex -translate-x-1/2 gap-7"
+            >
+              <span className="h-3.5 w-4 rounded-b-full border border-rose-200/80 bg-white" />
+              <span className="h-3.5 w-4 rounded-b-full border border-rose-200/80 bg-white" />
+            </div>
+            <div
+              aria-hidden
+              className="pointer-events-none absolute bottom-1 left-1/2 z-0 flex -translate-x-1/2 gap-4"
+            >
+              <motion.span
+                animate={docHidden ? undefined : { rotate: [-28, 26, -28] }}
+                transition={{ duration: 0.22, repeat: Infinity, ease: "linear" }}
+                className="h-4 w-2.5 origin-top rounded-full bg-rose-100/95"
+              />
+              <motion.span
+                animate={docHidden ? undefined : { rotate: [26, -28, 26] }}
+                transition={{ duration: 0.22, repeat: Infinity, ease: "linear" }}
+                className="h-4 w-2.5 origin-top rounded-full bg-rose-100/95"
+              />
+            </div>
+          </>
+        )}
+
         <img
           src={`./pets/maltese/${spriteMood}.webp`}
           alt="六本豆巡逻中"
           draggable={false}
           style={{
-            animation: frame.state === "perch" ? `petBreathe ${beatDur} ease-in-out infinite` : undefined,
+            clipPath: spriteClipPath,
+            WebkitClipPath: spriteClipPath,
+            animation:
+              frame.state === "perch" && !docHidden
+                ? `petBreathe ${beatDur} ease-in-out infinite`
+                : undefined,
+            transition: isHideSeek
+              ? isHideRevealed
+                ? "clip-path 80ms ease-out"
+                : "clip-path 120ms ease-out"
+              : undefined,
           }}
           className="h-full w-full object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.62)]"
         />
 
+        {/* 捉迷藏揭晓瞬间：爆红惊跳捂脸态 */}
+        {isHideRevealed && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center"
+          >
+            <div className="mt-2 flex gap-7">
+              <span className="h-2.5 w-4 rounded-full bg-rose-500/75 blur-[2px]" />
+              <span className="h-2.5 w-4 rounded-full bg-rose-500/75 blur-[2px]" />
+            </div>
+            <span className="-mt-1 text-[18px] leading-none">🙈</span>
+          </div>
+        )}
+
         {/* 眼神跟随微光点 */}
-        {!frame.asleep && frame.state !== "dragged" && (
+        {!frame.asleep && frame.state !== "dragged" && !isHideSeek && !isWallPeek && (
           <span
             aria-hidden
             style={{
@@ -213,7 +389,7 @@ export const RoamerOverlay: React.FC = () => {
         {frame.bundle && (
           <motion.svg
             viewBox="0 0 36 32"
-            animate={{ rotate: [-6, 6, -6] }}
+            animate={docHidden ? undefined : { rotate: [-6, 6, -6] }}
             transition={{ duration: 1.1, repeat: Infinity }}
             className="pointer-events-none absolute top-[30%] left-[2%] h-8 w-9 drop-shadow-[0_3px_6px_rgba(0,0,0,0.65)]"
           >
@@ -229,14 +405,48 @@ export const RoamerOverlay: React.FC = () => {
         {/* 叼着的发光暗红纸团 */}
         {frame.carrying_note && (
           <motion.span
-            animate={{ y: [0, -2, 0], rotate: [-8, 8, -8] }}
+            animate={docHidden ? undefined : { y: [0, -2, 0], rotate: [-8, 8, -8] }}
             transition={{ duration: 1.4, repeat: Infinity }}
             className="absolute top-[52%] right-[14%] flex h-5 w-5 items-center justify-center rounded-full border border-amber-200/80 bg-rose-600 text-[10px] shadow-[0_0_12px_rgba(244,63,94,0.9)]"
           >
             ✉
           </motion.span>
         )}
-      </div>
+      </motion.div>
+
+      {/* 捉迷藏倒计时微环 */}
+      {isHideSeek && !isHideRevealed && (
+        <div
+          aria-hidden
+          style={{ left: 160 + 46, top: 82 }}
+          className="pointer-events-none absolute z-30 flex h-10 w-10 items-center justify-center rounded-full bg-[#160a18]/80"
+        >
+          <svg viewBox="0 0 38 38" className="h-9 w-9 -rotate-90">
+            <circle
+              cx="19"
+              cy="19"
+              r={ringRadius}
+              fill="none"
+              stroke="rgba(255,255,255,0.16)"
+              strokeWidth="2.5"
+            />
+            <circle
+              cx="19"
+              cy="19"
+              r={ringRadius}
+              fill="none"
+              stroke="#fb7185"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray={ringCircumference}
+              strokeDashoffset={ringDashOffset}
+            />
+          </svg>
+          <span className="absolute text-[9px] font-semibold text-amber-100">
+            {peekPart === "tail" ? "尾" : "耳"}
+          </span>
+        </div>
+      )}
 
       {/* 弹跳红毛线球 */}
       {typeof frame.yarn_x === "number" && typeof frame.yarn_y === "number" && (

@@ -9,7 +9,41 @@ interface WallpaperSnapshot {
   quality: string;
   level: number;
   active_buff: string | null;
+  intimacy?: number;
+  affinity?: number;
 }
+
+interface PendantMeta {
+  id: string;
+  label: string;
+  minAffinity: number;
+  color: string;
+  path: string;
+}
+
+const SHELF_PENDANTS: PendantMeta[] = [
+  {
+    id: "bell",
+    label: "铜铃",
+    minAffinity: 15,
+    color: "#fbbf24",
+    path: "M12 4a6 6 0 0 0-6 6v3l-2 2v1h16v-1l-2-2v-3a6 6 0 0 0-6-6zm0 16a2.5 2.5 0 0 0 2.4-2h-4.8A2.5 2.5 0 0 0 12 20z",
+  },
+  {
+    id: "heart_lock",
+    label: "红丝带心锁",
+    minAffinity: 35,
+    color: "#fb7185",
+    path: "M12 21s-7-4.4-7-9.6A4 4 0 0 1 12 8.8a4 4 0 0 1 7 2.6C19 16.6 12 21 12 21z",
+  },
+  {
+    id: "crescent",
+    label: "月牙牌",
+    minAffinity: 60,
+    color: "#fde68a",
+    path: "M15.5 3.5a8.5 8.5 0 1 0 5 15.2A7 7 0 0 1 15.5 3.5z",
+  },
+];
 
 const isTauri = Boolean(typeof window !== "undefined" && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
 
@@ -44,12 +78,20 @@ const RoomWallpaperView: React.FC = () => {
   useTauriEvents(
     {
       "stage-mood-sync": (ev) => {
-        const p = ev.payload as { mood?: string; cortisol?: number; active_buff?: string | null };
+        const p = ev.payload as {
+          mood?: string;
+          cortisol?: number;
+          active_buff?: string | null;
+          intimacy?: number;
+          affinity?: number;
+        };
         setSnap((prev) => ({
           ...prev,
           mood: p.mood || prev.mood,
           cortisol: typeof p.cortisol === "number" ? p.cortisol : prev.cortisol,
           active_buff: "active_buff" in p ? (p.active_buff ?? null) : prev.active_buff,
+          intimacy: typeof p.intimacy === "number" ? p.intimacy : prev.intimacy,
+          affinity: typeof p.affinity === "number" ? p.affinity : prev.affinity,
         }));
       },
       "buff-expired": () => {
@@ -69,7 +111,13 @@ const RoomWallpaperView: React.FC = () => {
       "stage-closed": () => {
         void import("@tauri-apps/api/core")
           .then(({ invoke }) => invoke<WallpaperSnapshot>("get_wallpaper_snapshot"))
-          .then((s) => setSnap(s))
+          .then((s) =>
+            setSnap((prev) => ({
+              ...s,
+              intimacy: typeof s.intimacy === "number" ? s.intimacy : prev.intimacy,
+              affinity: typeof s.affinity === "number" ? s.affinity : prev.affinity,
+            }))
+          )
           .catch(() => {});
       },
       "desktop-settings-updated": (ev) => {
@@ -80,8 +128,28 @@ const RoomWallpaperView: React.FC = () => {
       },
       "room-updated": () => {
         void import("@tauri-apps/api/core")
-          .then(({ invoke }) => invoke<WallpaperSnapshot>("get_wallpaper_snapshot"))
-          .then((s) => setSnap(s))
+          .then(async ({ invoke }) => {
+            const [snapRes, statusRes] = await Promise.allSettled([
+              invoke<WallpaperSnapshot>("get_wallpaper_snapshot"),
+              invoke<{ hormones?: { intimacy?: number } }>("get_status"),
+            ]);
+            setSnap((prev) => {
+              const nextSnap = snapRes.status === "fulfilled" ? snapRes.value : prev;
+              const statusIntimacy =
+                statusRes.status === "fulfilled" &&
+                typeof statusRes.value?.hormones?.intimacy === "number"
+                  ? statusRes.value.hormones.intimacy
+                  : undefined;
+              return {
+                ...nextSnap,
+                intimacy:
+                  statusIntimacy ??
+                  (typeof nextSnap.intimacy === "number" ? nextSnap.intimacy : prev.intimacy),
+                affinity:
+                  typeof nextSnap.affinity === "number" ? nextSnap.affinity : prev.affinity,
+              };
+            });
+          })
           .catch(() => {});
       },
     },
@@ -94,8 +162,27 @@ const RoomWallpaperView: React.FC = () => {
     const init = async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        const s = await invoke<WallpaperSnapshot>("get_wallpaper_snapshot");
-        if (!cancelled) setSnap(s);
+        const [snapRes, statusRes] = await Promise.allSettled([
+          invoke<WallpaperSnapshot>("get_wallpaper_snapshot"),
+          invoke<{ hormones?: { intimacy?: number } }>("get_status"),
+        ]);
+        if (cancelled) return;
+        const statusIntimacy =
+          statusRes.status === "fulfilled" &&
+          typeof statusRes.value?.hormones?.intimacy === "number"
+            ? statusRes.value.hormones.intimacy
+            : undefined;
+        setSnap((prev) => {
+          const nextSnap = snapRes.status === "fulfilled" ? snapRes.value : prev;
+          return {
+            ...nextSnap,
+            intimacy:
+              statusIntimacy ??
+              (typeof nextSnap.intimacy === "number" ? nextSnap.intimacy : prev.intimacy),
+            affinity:
+              typeof nextSnap.affinity === "number" ? nextSnap.affinity : prev.affinity,
+          };
+        });
       } catch {
         // ignore
       }
@@ -107,7 +194,14 @@ const RoomWallpaperView: React.FC = () => {
   }, []);
 
   const isJealous = snap.cortisol >= 68 || snap.mood === "yandere" || snap.active_buff === "lemon";
+  const isLateNight = hour >= 22 || hour < 6;
   const eco = snap.low_ram || snap.quality === "eco";
+  const showFrost = !eco && (isLateNight || isJealous);
+  const currentAffinity = snap.intimacy ?? snap.affinity ?? snap.level * 12;
+  const unlockedPendants = useMemo(
+    () => SHELF_PENDANTS.filter((p) => currentAffinity >= p.minAffinity),
+    [currentAffinity]
+  );
   const timeFilter = useMemo(() => {
     if (isJealous) return "brightness(0.78) saturate(1.16) hue-rotate(-8deg)";
     if (hour >= 7 && hour <= 16) return "brightness(1.04) saturate(1.02)";
@@ -220,6 +314,38 @@ const RoomWallpaperView: React.FC = () => {
               "radial-gradient(ellipse at center, transparent 48%, rgba(159, 18, 57, 0.32) 100%)",
           }}
         />
+      )}
+
+      {/* 静态边缘微霜渐变层（非 eco 档且深夜/吃醋时开启，纯 CSS 零交互） */}
+      {showFrost && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: isJealous
+              ? "radial-gradient(ellipse at center, transparent 62%, rgba(251, 113, 133, 0.14) 88%, rgba(226, 232, 240, 0.18) 100%)"
+              : "radial-gradient(ellipse at center, transparent 64%, rgba(226, 232, 240, 0.13) 90%, rgba(186, 230, 253, 0.19) 100%)",
+          }}
+        />
+      )}
+
+      {/* 阁楼搁板角落：已解锁项圈挂件单路径 SVG 剪影陈列 */}
+      {unlockedPendants.length > 0 && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute top-6 right-7 flex items-center gap-2 rounded-full border border-amber-200/15 bg-[#120b1b]/55 px-2.5 py-1.5 backdrop-blur-sm"
+        >
+          {unlockedPendants.map((pendant) => (
+            <svg
+              key={pendant.id}
+              viewBox="0 0 24 24"
+              className="h-4 w-4 opacity-90"
+              aria-label={pendant.label}
+            >
+              <path d={pendant.path} fill={pendant.color} />
+            </svg>
+          ))}
+        </div>
       )}
 
       {/* 听歌时右下角极简旋转黑胶提示 */}

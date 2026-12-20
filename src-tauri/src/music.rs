@@ -11,7 +11,7 @@ use rand::Rng;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::memory::MemoryStore;
 use crate::window_watch;
@@ -272,42 +272,31 @@ pub fn unpin_stage_wallpaper_if_needed(app: &AppHandle) {
     let _ = app;
 }
 
-static STAGE_BUILD_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-
-/// 在独立阻塞线程中安全创建/聚焦 `stage` 窗口，彻底规避 Windows WebView2 主线程重入死锁（wry#583）
+/// 在独立阻塞线程中安全创建/聚焦 `stage` 窗口，统一走 winmgr 避免 Windows WebView2 重入死锁（wry#583）
 pub fn open_music_stage_blocking(app: AppHandle) -> Result<(), String> {
-    let _guard = STAGE_BUILD_LOCK
-        .get_or_init(|| std::sync::Mutex::new(()))
-        .lock()
-        .unwrap();
-    if let Some(w) = app.get_webview_window("stage") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-        let _ = app.emit("stage-opened", ());
-        return Ok(());
-    }
-    let builder = WebviewWindowBuilder::new(
+    crate::winmgr::open_or_focus_blocking(
         &app,
-        "stage",
-        WebviewUrl::App("index.html?mode=stage".into()),
-    )
-    .title("六本豆 · 声色舞台")
-    .inner_size(980.0, 620.0)
-    .min_inner_size(560.0, 380.0)
-    .resizable(true)
-    .decorations(false)
-    .transparent(false)
-    .always_on_top(false)
-    .disable_drag_drop_handler()
-    .visible(true)
-    .center();
-
-    let win = builder
-        .build()
-        .map_err(|e| format!("创建舞台窗口失败: {}", e))?;
-    let _ = win.show();
-    let _ = win.set_focus();
+        &crate::winmgr::WindowSpec {
+            label: "stage",
+            title: "六本豆 · 声色舞台",
+            url: "index.html?mode=stage",
+            width: 980.0,
+            height: 620.0,
+            min_width: Some(560.0),
+            min_height: Some(380.0),
+            resizable: true,
+            decorations: false,
+            transparent: false,
+            shadow: true,
+            always_on_top: false,
+            skip_taskbar: false,
+            focused: true,
+            visible: true,
+            center: true,
+            position: None,
+            disable_drag_drop: true,
+        },
+    )?;
     let _ = app.emit("stage-opened", ());
     Ok(())
 }
@@ -485,16 +474,17 @@ pub async fn fetch_song_lyrics(
     title: String,
     artist: String,
 ) -> Result<LyricResult, String> {
-    let raw_track = state.media.lock().unwrap().track.clone().unwrap_or_default();
-    for vsrc in ["· PotPlayer", "· B站", "· YouTube", "· 爱奇艺", "· 腾讯视频"] {
-        if raw_track.contains(vsrc) || title.contains(vsrc) {
-            return Ok(LyricResult {
-                track_key: String::new(),
-                lrc_text: String::new(),
-                cover_url: String::new(),
-                source: "video-skip".to_string(),
-            });
-        }
+    // 隐私护栏：若媒体来源是本地视频播放器或视频网站（PotPlayer / B站 / YouTube 等），绝不外发本地文件名搜词
+    if ["· PotPlayer", "· B站", "· YouTube", "· 爱奇艺", "· 腾讯视频"]
+        .iter()
+        .any(|suf| title.ends_with(suf))
+    {
+        return Ok(LyricResult {
+            track_key: String::new(),
+            lrc_text: String::new(),
+            cover_url: String::new(),
+            source: "video_skipped".to_string(),
+        });
     }
 
     let (t, a) = if artist.trim().is_empty() {

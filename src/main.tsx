@@ -1,16 +1,23 @@
 import React, { Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import "./index.css";
-import { App } from "./App";
-import { PeekOverlay } from "./components/PeekOverlay";
-import { StickyNoteOverlay } from "./components/StickyNoteOverlay";
-import { RoamerOverlay } from "./components/RoamerOverlay";
 
-// 独立懒加载 Chunk：未打开对应窗口时主窗口零解析、零显存/内存开销
+// 全窗口独立懒加载 Chunk：子窗口绝不解析 2600+ 行主窗口 App 与 GSAP，主窗口也不解析未打开的子窗口
+const App = React.lazy(() => import("./App").then((m) => ({ default: m.App })));
+const PeekOverlay = React.lazy(() =>
+  import("./components/PeekOverlay").then((m) => ({ default: m.PeekOverlay }))
+);
+const StickyNoteOverlay = React.lazy(() =>
+  import("./components/StickyNoteOverlay").then((m) => ({ default: m.StickyNoteOverlay }))
+);
+const RoamerOverlay = React.lazy(() =>
+  import("./components/RoamerOverlay").then((m) => ({ default: m.RoamerOverlay }))
+);
 const MusicStageApp = React.lazy(() => import("./stage/MusicStageApp"));
 const DynamicIslandOverlay = React.lazy(() => import("./components/DynamicIslandOverlay"));
 const PrankOverlay = React.lazy(() => import("./components/PrankOverlay"));
 const RoomWallpaperView = React.lazy(() => import("./components/RoomWallpaperView"));
+const StudioApp = React.lazy(() => import("./components/StudioApp"));
 
 class SubWindowErrorBoundary extends React.Component<
   { label: string; children: React.ReactNode },
@@ -49,9 +56,33 @@ class SubWindowErrorBoundary extends React.Component<
 const mode = new URLSearchParams(window.location.search).get("mode");
 
 const Root: React.FC = () => {
-  if (mode === "peek") return <PeekOverlay />;
-  if (mode === "note") return <StickyNoteOverlay />;
-  if (mode === "roamer") return <RoamerOverlay />;
+  if (mode === "peek") {
+    return (
+      <SubWindowErrorBoundary label="边缘探头">
+        <Suspense fallback={<div className="h-screen w-screen bg-transparent" />}>
+          <PeekOverlay />
+        </Suspense>
+      </SubWindowErrorBoundary>
+    );
+  }
+  if (mode === "note") {
+    return (
+      <SubWindowErrorBoundary label="离座便签">
+        <Suspense fallback={<div className="h-screen w-screen bg-transparent" />}>
+          <StickyNoteOverlay />
+        </Suspense>
+      </SubWindowErrorBoundary>
+    );
+  }
+  if (mode === "roamer") {
+    return (
+      <SubWindowErrorBoundary label="桌面分身">
+        <Suspense fallback={<div className="h-screen w-screen bg-transparent" />}>
+          <RoamerOverlay />
+        </Suspense>
+      </SubWindowErrorBoundary>
+    );
+  }
   if (mode === "stage") {
     return (
       <SubWindowErrorBoundary label="声色舞台">
@@ -94,7 +125,28 @@ const Root: React.FC = () => {
       </SubWindowErrorBoundary>
     );
   }
-  return <App />;
+  if (mode === "studio") {
+    return (
+      <SubWindowErrorBoundary label="控制中心">
+        <Suspense
+          fallback={
+            <div className="flex h-screen w-screen items-center justify-center bg-[#0a0811] text-xs text-amber-100/70">
+              正在打开控制中心与记忆档案…
+            </div>
+          }
+        >
+          <StudioApp />
+        </Suspense>
+      </SubWindowErrorBoundary>
+    );
+  }
+  return (
+    <SubWindowErrorBoundary label="六本豆主界面">
+      <Suspense fallback={<div className="h-screen w-screen bg-transparent" />}>
+        <App />
+      </Suspense>
+    </SubWindowErrorBoundary>
+  );
 };
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
