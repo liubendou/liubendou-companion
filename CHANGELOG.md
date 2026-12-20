@@ -2,6 +2,18 @@
 
 All notable changes to **Liubendou Companion (六本豆)** are documented here.
 
+## [0.14.0] - 2026-12-20
+
+### Added (Project ANIMA Stage 1, Sanitized OSS Parity)
+- **Cross-Device Portal (`sync.rs`, `roamer.rs`, `public-web/pager/`)**: opt-in E2E ChaCha20-Poly1305 desktop-to-phone portal jump (`portal_jump`, `portal_ack`, `portal_return`) with 2500ms ACK guard, timeout bonk recovery, and PWA pager chip / silent ACK handling (`sw.js` `lbd-pager-shell-v4`).
+- **Win32 Tactile Glass & Physics (`layered_fx.rs`, `screen_coords.rs`, `audio_meter.rs`, `desktop.rs`)**: pure Win32 breath-fog window, elastic cursor red-thread leash, beat glass ripple FX, and multi-DPI screen coordinate helper with fullscreen/busy detection.
+- **3D Spatial Audio (`spatialAudio.ts`, `soundFx.ts`, `voiceSynth.ts`)**: stereo panning synced to pet position with explicit center-pan preservation and toggleable spatial audio.
+- **Studio Lab & Wiring (`StudioApp.tsx`, `RoamerOverlay.tsx`, `App.tsx`, `v14Types.ts`, `lib.rs`)**: v0.14 lab controls (`get_v14_fx_config`, `set_v14_fx_config`, `get_portal_status`, `trigger_breath_fog`, `trigger_portal_jump`) with rollback-on-error and web wiring smoke test (`scripts/test_v14_web.mjs`).
+
+### Security & Open-Source Hygiene
+- Preserved compile-time `option_env!("LIUBENDOU_*")` empty defaults in `sync.rs` and `updater.rs`, sanitized `server/install_on_server.sh`, and kept LAN placeholder defaults in `StudioApp.tsx`.
+- Bumped `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock` (package entry only) to `0.14.0`.
+
 ## [0.13.0] — 2026-12-20 (v0.10–v0.13 Parity: Studio, WASAPI Resonance, Layered FX, Pager 2.0 & Story Endings)
 
 ### Added (v0.10–v0.13 Cumulative Sync, Sanitized OSS Build)

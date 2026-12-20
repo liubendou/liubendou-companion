@@ -14,6 +14,7 @@ pub mod music;
 pub mod persona;
 pub mod prebake;
 pub mod roamer;
+pub mod screen_coords;
 pub mod secrets_36;
 pub mod sidecar;
 pub mod story_arc;
@@ -167,6 +168,31 @@ pub struct FourthWallState {
     pub clip_initialized: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct V14FxConfig {
+    pub beat_ripple_enabled: bool,
+    pub spatial_audio_enabled: bool,
+    pub breath_fog_win32: bool,
+}
+
+impl Default for V14FxConfig {
+    fn default() -> Self {
+        Self {
+            beat_ripple_enabled: true,
+            spatial_audio_enabled: true,
+            breath_fog_win32: true,
+        }
+    }
+}
+
+const V14_FX_CONFIG_KV_KEY: &str = "v14_fx_config_v1";
+
+fn load_v14_fx_config(db: &MemoryStore) -> V14FxConfig {
+    db.get_kv(V14_FX_CONFIG_KV_KEY)
+        .and_then(|raw| serde_json::from_str::<V14FxConfig>(&raw).ok())
+        .unwrap_or_default()
+}
+
 pub struct AppState {
     pub hormones: Mutex<HormoneState>,
     pub db: Mutex<MemoryStore>,
@@ -176,6 +202,8 @@ pub struct AppState {
     pub prebake: Mutex<prebake::PrebakeStore>,
     pub roamer: Arc<roamer::RoamerController>,
     pub layered_fx: layered_fx::LayeredFxController,
+    pub v14_fx_config: Mutex<V14FxConfig>,
+    pub portal_state: Mutex<roamer::PortalState>,
     pub dream_busy: Arc<AtomicBool>,
     pub chat_lock: tokio::sync::Mutex<()>,
 }
@@ -1970,6 +1998,78 @@ fn hide_layered_fx(state: State<'_, AppState>) {
     state.layered_fx.hide();
 }
 
+// --- v0.14.0《破壁与呼吸》新增命令 ---
+
+#[tauri::command]
+fn trigger_breath_fog(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: Option<String>,
+    duration_ms: Option<u32>,
+) -> Result<String, String> {
+    state
+        .layered_fx
+        .trigger_breath_fog(&app, text, duration_ms.unwrap_or(12_000))
+}
+
+#[tauri::command]
+fn trigger_portal_jump(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    edge: Option<String>,
+    y_ratio: Option<f32>,
+    note: Option<String>,
+) -> Result<String, String> {
+    state
+        .roamer
+        .trigger_portal_jump(&app, edge, y_ratio, note)
+}
+
+#[tauri::command]
+fn get_portal_status(state: State<'_, AppState>) -> roamer::PortalStatus {
+    let paired = {
+        let db = state.db.lock().unwrap();
+        sync::load_credentials(&db).is_some()
+    };
+    let mut status = state.roamer.get_portal_status();
+    status.paired = paired;
+    status
+}
+
+#[tauri::command]
+fn set_v14_fx_config(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    beat_ripple_enabled: bool,
+    spatial_audio_enabled: bool,
+    breath_fog_win32: bool,
+) -> Result<V14FxConfig, String> {
+    let cfg = V14FxConfig {
+        beat_ripple_enabled,
+        spatial_audio_enabled,
+        breath_fog_win32,
+    };
+    {
+        let mut slot = state.v14_fx_config.lock().map_err(|e| e.to_string())?;
+        *slot = cfg.clone();
+    }
+    if let Ok(json) = serde_json::to_string(&cfg) {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_kv(V14_FX_CONFIG_KV_KEY, &json);
+    }
+    let _ = app.emit("v14-fx-config-updated", &cfg);
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn get_v14_fx_config(state: State<'_, AppState>) -> V14FxConfig {
+    state
+        .v14_fx_config
+        .lock()
+        .map(|c| c.clone())
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 fn get_weekly_report(state: State<'_, AppState>) -> weekly_report::WeeklyReportData {
     // 严格遵守 hormones -> db 锁序克隆，绝不唤醒休眠 4B
@@ -2180,6 +2280,7 @@ pub fn run() {
             store.set_kv("last_seen_utc", &Utc::now().to_rfc3339());
             let initial_roamer = store.get_kv("roamer_enabled").as_deref() == Some("1");
             let initial_audio_meter = store.get_kv("audio_meter_enabled").as_deref() != Some("0");
+            let initial_v14_cfg = load_v14_fx_config(&store);
             let roamer_ctrl = Arc::new(roamer::RoamerController::new(initial_roamer));
             let layered_fx_ctrl = layered_fx::LayeredFxController::new();
 
@@ -2193,6 +2294,8 @@ pub fn run() {
                 prebake: Mutex::new(prebake::PrebakeStore::default()),
                 roamer: Arc::clone(&roamer_ctrl),
                 layered_fx: layered_fx_ctrl.clone(),
+                v14_fx_config: Mutex::new(initial_v14_cfg),
+                portal_state: Mutex::new(roamer::PortalState::default()),
                 dream_busy: Arc::new(AtomicBool::new(false)),
                 chat_lock: tokio::sync::Mutex::new(()),
             });
@@ -3005,6 +3108,11 @@ pub fn run() {
             set_pendant,
             trigger_layered_fx,
             hide_layered_fx,
+            trigger_breath_fog,
+            trigger_portal_jump,
+            get_portal_status,
+            set_v14_fx_config,
+            get_v14_fx_config,
             get_weekly_report,
             list_story_seeds,
             save_story_seed,

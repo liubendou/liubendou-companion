@@ -113,6 +113,9 @@ enum RoamMode {
     LedgeHang,
     WallPeek,
     HideSeek,
+    PortalSqueeze,
+    PortalInPhone,
+    PortalReturn,
 }
 
 impl RoamMode {
@@ -128,7 +131,288 @@ impl RoamMode {
             RoamMode::LedgeHang => "ledge_hang",
             RoamMode::WallPeek => "wall_peek",
             RoamMode::HideSeek => "hide_seek",
+            RoamMode::PortalSqueeze => "portal_squeeze",
+            RoamMode::PortalInPhone => "portal_in_phone",
+            RoamMode::PortalReturn => "portal_return",
         }
+    }
+}
+
+pub const PORTAL_ACK_TIMEOUT_MS: u64 = 2500;
+pub const PORTAL_EDGE_HOLD_MS: u64 = 350;
+const SPATIAL_EMIT_MIN_MS: u64 = 80;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SpatialAudioPayload {
+    pub source: String, // "roamer" | "peek" | "note" | "main" | "portal"
+    pub pan: f32,
+    pub occluded: bool,
+    pub occlusion_ratio: f32,
+    pub screen_x_ratio: f32,
+    pub screen_y_ratio: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PortalTransitionPayload {
+    pub phase: String, // "squeeze" | "depart" | "in_phone" | "timeout_bonk" | "returning" | "arrived"
+    pub edge: String,  // "left" | "right"
+    pub y_ratio: f32,
+    pub squeeze: f32,
+    pub note_preview: Option<String>,
+    pub latency_ms: Option<u32>,
+    pub portal_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PortalStatus {
+    pub in_phone: bool,
+    pub edge: String,
+    pub portal_id: String,
+    pub last_latency_ms: u32,
+    pub paired: bool,
+    pub phase: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PortalState {
+    pub phase: String,
+    pub edge: String,
+    pub y_ratio: f32,
+    pub squeeze: f32,
+    pub portal_id: Option<String>,
+    pub depart_at: Option<Instant>,
+    /// 仅在 E2E `send_portal_jump` 实际返回 `Ok(())` 后武装超时计时，避免慢网络 POST 误吃 ACK 预算
+    pub ack_armed_at: Option<Instant>,
+    pub last_latency_ms: Option<u32>,
+    pub note_preview: Option<String>,
+}
+
+impl Default for PortalState {
+    fn default() -> Self {
+        Self {
+            phase: "idle".to_string(),
+            edge: "right".to_string(),
+            y_ratio: 0.72,
+            squeeze: 0.0,
+            portal_id: None,
+            depart_at: None,
+            ack_armed_at: None,
+            last_latency_ms: None,
+            note_preview: None,
+        }
+    }
+}
+
+impl PortalState {
+    pub fn begin_squeeze(&mut self, edge: &str, y_ratio: f32, squeeze: f32) -> PortalTransitionPayload {
+        self.phase = "squeeze".to_string();
+        self.edge = normalize_portal_edge(edge).to_string();
+        self.y_ratio = y_ratio.clamp(0.12, 0.88);
+        self.squeeze = squeeze.clamp(0.0, 1.0);
+        PortalTransitionPayload {
+            phase: "squeeze".to_string(),
+            edge: self.edge.clone(),
+            y_ratio: self.y_ratio,
+            squeeze: self.squeeze,
+            note_preview: self.note_preview.clone(),
+            latency_ms: None,
+            portal_id: self.portal_id.clone().unwrap_or_default(),
+        }
+    }
+
+    pub fn depart(
+        &mut self,
+        portal_id: String,
+        edge: &str,
+        y_ratio: f32,
+        note: Option<String>,
+        now: Instant,
+    ) -> PortalTransitionPayload {
+        self.phase = "depart".to_string();
+        self.edge = normalize_portal_edge(edge).to_string();
+        self.y_ratio = y_ratio.clamp(0.12, 0.88);
+        self.squeeze = 1.0;
+        self.portal_id = Some(portal_id.clone());
+        self.depart_at = Some(now);
+        self.ack_armed_at = None;
+        self.last_latency_ms = None;
+        self.note_preview = note.map(|s| s.trim().chars().take(48).collect::<String>()).filter(|s| !s.is_empty());
+        PortalTransitionPayload {
+            phase: "depart".to_string(),
+            edge: self.edge.clone(),
+            y_ratio: self.y_ratio,
+            squeeze: 1.0,
+            note_preview: self.note_preview.clone(),
+            latency_ms: None,
+            portal_id,
+        }
+    }
+
+    /// `send_portal_jump` 返回 `Ok(())` 后武装 2500ms ACK 超时倒计时（不覆盖已收到 ACK 的状态）
+    pub fn mark_depart_sent(&mut self, portal_id: &str, now: Instant) {
+        if self.phase == "depart" && self.portal_id.as_deref() == Some(portal_id) {
+            self.depart_at = Some(now);
+            self.ack_armed_at = Some(now);
+        }
+    }
+
+    /// 2500ms 内收到 ACK 时返回 Some(PortalTransitionPayload)（phase = "in_phone"）
+    pub fn on_ack(&mut self, ack_id: Option<&str>, now: Instant) -> Option<PortalTransitionPayload> {
+        if self.phase != "depart" && self.phase != "in_phone" {
+            return None;
+        }
+        if let (Some(expected), Some(got)) = (self.portal_id.as_deref(), ack_id.filter(|s| !s.is_empty())) {
+            if expected != got {
+                return None;
+            }
+        }
+        let latency_ms = self
+            .depart_at
+            .map(|t| now.duration_since(t).as_millis().min(u32::MAX as u128) as u32)
+            .unwrap_or(0);
+        self.phase = "in_phone".to_string();
+        self.last_latency_ms = Some(latency_ms);
+        self.depart_at = None;
+        self.ack_armed_at = None;
+        Some(PortalTransitionPayload {
+            phase: "in_phone".to_string(),
+            edge: self.edge.clone(),
+            y_ratio: self.y_ratio,
+            squeeze: 1.0,
+            note_preview: self.note_preview.clone(),
+            latency_ms: Some(latency_ms),
+            portal_id: self.portal_id.clone().unwrap_or_default(),
+        })
+    }
+
+    /// 强制撞玻璃复位（用于未配对或 `send_portal_jump` 发送失败）
+    pub fn force_timeout_bonk(&mut self, portal_id: &str) -> Option<PortalTransitionPayload> {
+        if self.phase != "depart" || self.portal_id.as_deref() != Some(portal_id) {
+            return None;
+        }
+        self.phase = "timeout_bonk".to_string();
+        self.depart_at = None;
+        self.ack_armed_at = None;
+        self.squeeze = 0.0;
+        let pid = self.portal_id.clone().unwrap_or_default();
+        Some(PortalTransitionPayload {
+            phase: "timeout_bonk".to_string(),
+            edge: self.edge.clone(),
+            y_ratio: self.y_ratio,
+            squeeze: 0.0,
+            note_preview: self.note_preview.clone(),
+            latency_ms: None,
+            portal_id: pid,
+        })
+    }
+
+    /// 超时检查：depart 状态在 `ack_armed_at` 武装后经过 >= timeout_ms 未收到 ACK 则触发 timeout_bonk
+    pub fn check_timeout(&mut self, now: Instant, timeout_ms: u64) -> Option<PortalTransitionPayload> {
+        if self.phase != "depart" {
+            return None;
+        }
+        let armed_at = self.ack_armed_at?;
+        if now.duration_since(armed_at) < Duration::from_millis(timeout_ms) {
+            return None;
+        }
+        self.phase = "timeout_bonk".to_string();
+        self.depart_at = None;
+        self.ack_armed_at = None;
+        self.squeeze = 0.0;
+        let pid = self.portal_id.clone().unwrap_or_default();
+        Some(PortalTransitionPayload {
+            phase: "timeout_bonk".to_string(),
+            edge: self.edge.clone(),
+            y_ratio: self.y_ratio,
+            squeeze: 0.0,
+            note_preview: self.note_preview.clone(),
+            latency_ms: None,
+            portal_id: pid,
+        })
+    }
+
+    pub fn begin_return(
+        &mut self,
+        edge: &str,
+        y_ratio: f32,
+        reply_note: Option<String>,
+    ) -> PortalTransitionPayload {
+        self.phase = "returning".to_string();
+        self.edge = normalize_portal_edge(edge).to_string();
+        self.y_ratio = y_ratio.clamp(0.12, 0.88);
+        self.squeeze = 0.8;
+        self.depart_at = None;
+        self.ack_armed_at = None;
+        self.note_preview = reply_note
+            .map(|s| s.trim().chars().take(48).collect::<String>())
+            .filter(|s| !s.is_empty());
+        PortalTransitionPayload {
+            phase: "returning".to_string(),
+            edge: self.edge.clone(),
+            y_ratio: self.y_ratio,
+            squeeze: 0.8,
+            note_preview: self.note_preview.clone(),
+            latency_ms: self.last_latency_ms,
+            portal_id: self.portal_id.clone().unwrap_or_default(),
+        }
+    }
+
+    pub fn arrive(&mut self) -> PortalTransitionPayload {
+        self.phase = "arrived".to_string();
+        self.squeeze = 0.0;
+        self.depart_at = None;
+        self.ack_armed_at = None;
+        let payload = PortalTransitionPayload {
+            phase: "arrived".to_string(),
+            edge: self.edge.clone(),
+            y_ratio: self.y_ratio,
+            squeeze: 0.0,
+            note_preview: self.note_preview.clone(),
+            latency_ms: self.last_latency_ms,
+            portal_id: self.portal_id.clone().unwrap_or_default(),
+        };
+        self.phase = "idle".to_string();
+        self.portal_id = None;
+        payload
+    }
+
+    pub fn snapshot(&self) -> PortalStatus {
+        PortalStatus {
+            in_phone: self.phase == "in_phone" || self.phase == "depart",
+            edge: self.edge.clone(),
+            portal_id: self.portal_id.clone().unwrap_or_default(),
+            last_latency_ms: self.last_latency_ms.unwrap_or(0),
+            paired: false,
+            phase: self.phase.clone(),
+        }
+    }
+}
+
+pub fn normalize_portal_edge(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case("left") {
+        "left"
+    } else {
+        "right"
+    }
+}
+
+pub fn compute_spatial_audio_payload(
+    source: &str,
+    x: f64,
+    y: f64,
+    bounds: &crate::screen_coords::VirtualScreenBounds,
+    occluded: bool,
+) -> SpatialAudioPayload {
+    let pan = crate::screen_coords::normalize_x_to_pan(x, bounds);
+    let sx = ((x - bounds.left as f64) / bounds.width() as f64).clamp(0.0, 1.0) as f32;
+    let sy = ((y - bounds.top as f64) / bounds.height() as f64).clamp(0.0, 1.0) as f32;
+    SpatialAudioPayload {
+        source: source.to_string(),
+        pan,
+        occluded,
+        occlusion_ratio: if occluded { 0.85 } else { 0.0 },
+        screen_x_ratio: sx,
+        screen_y_ratio: sy,
     }
 }
 
@@ -234,6 +518,19 @@ struct RoamerInner {
     beat_hop_until: Instant,
     last_silence_bubble: Instant,
     last_spike_bubble: Instant,
+    // v0.14.0：破壁穿屏 & 3D 空间声场遥测
+    edge_hold_edge: Option<&'static str>,
+    edge_hold_since: Option<Instant>,
+    portal_squeeze_started: Instant,
+    portal_edge: &'static str,
+    portal_y_ratio: f32,
+    portal_ripple_fired: bool,
+    portal_return_note: Option<String>,
+    portal_return_started: Instant,
+    portal_local: PortalState,
+    last_spatial_emit: Instant,
+    last_spatial_mode: &'static str,
+    last_spatial_occluded: bool,
 }
 
 impl Default for RoamerInner {
@@ -307,6 +604,18 @@ impl Default for RoamerInner {
             beat_hop_until: now,
             last_silence_bubble: now - Duration::from_secs(120),
             last_spike_bubble: now - Duration::from_secs(120),
+            edge_hold_edge: None,
+            edge_hold_since: None,
+            portal_squeeze_started: now,
+            portal_edge: "right",
+            portal_y_ratio: 0.72,
+            portal_ripple_fired: false,
+            portal_return_note: None,
+            portal_return_started: now,
+            portal_local: PortalState::default(),
+            last_spatial_emit: now - Duration::from_secs(5),
+            last_spatial_mode: "patrol",
+            last_spatial_occluded: false,
         }
     }
 }
@@ -722,6 +1031,292 @@ impl RoamerController {
         }
         Ok(challenge_msg)
     }
+
+    // --- v0.14.0：破壁穿屏状态机外部接口 ---
+
+    pub fn get_portal_status(&self) -> PortalStatus {
+        let st = self.inner.lock().unwrap();
+        st.portal_local.snapshot()
+    }
+
+    pub fn trigger_portal_jump(
+        &self,
+        app: &AppHandle,
+        edge: Option<String>,
+        y_ratio: Option<f32>,
+        note: Option<String>,
+    ) -> Result<String, String> {
+        let norm_edge = edge
+            .as_deref()
+            .map(normalize_portal_edge)
+            .unwrap_or("right");
+        let yr = y_ratio.unwrap_or(0.72).clamp(0.12, 0.88);
+        let carried = note
+            .or_else(|| {
+                let st = self.inner.lock().unwrap();
+                if st.carrying_note {
+                    st.note_text.clone()
+                } else {
+                    None
+                }
+            })
+            .map(|s| s.trim().chars().take(48).collect::<String>())
+            .filter(|s| !s.is_empty());
+
+        let portal_id = format!(
+            "ptl-{}-{}",
+            chrono::Utc::now().timestamp_millis(),
+            rand::thread_rng().gen_range(1000u32..9999u32)
+        );
+        let now = Instant::now();
+        let (depart_payload, vx_f, vy_f) = {
+            let mut st = self.inner.lock().unwrap();
+            st.mode = RoamMode::PortalInPhone;
+            st.drag_grabbed = false;
+            st.edge_hold_edge = None;
+            st.edge_hold_since = None;
+            st.portal_edge = norm_edge;
+            st.portal_y_ratio = yr;
+            st.portal_ripple_fired = false;
+            let p = st
+                .portal_local
+                .depart(portal_id.clone(), norm_edge, yr, carried.clone(), now);
+            let vx = if norm_edge == "right" { 380.0_f32 } else { -380.0_f32 };
+            (p, vx, -140.0_f32)
+        };
+
+        let portal_snap = self.inner.lock().unwrap().portal_local.clone();
+        if let Some(app_st) = app.try_state::<AppState>() {
+            let mut ps = app_st.portal_state.lock().unwrap();
+            *ps = portal_snap;
+        }
+
+        // 锁外隐藏 roamer 窗口并发射事件 + 涟漪 + E2E 发送
+        if let Some(w) = app.get_webview_window("roamer") {
+            let _ = w.hide();
+        }
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.window_shown = false;
+        }
+        if let Some(app_st) = app.try_state::<AppState>() {
+            let _ = app_st
+                .layered_fx
+                .trigger_portal_edge_ripple(app, norm_edge, yr, 1800);
+        }
+        let _ = app.emit("portal-transition", &depart_payload);
+
+        spawn_portal_send_and_guard(
+            app.clone(),
+            portal_id.clone(),
+            norm_edge.to_string(),
+            yr,
+            vx_f,
+            vy_f,
+            carried,
+        );
+
+        Ok(portal_id)
+    }
+
+    pub fn mark_depart_sent(&self, portal_id: &str, now: Instant) {
+        let mut st = self.inner.lock().unwrap();
+        st.portal_local.mark_depart_sent(portal_id, now);
+    }
+
+    /// 独立触发 `timeout_bonk`（供发送失败立即反弹与 2500ms tokio 守护定时器共用，巡逻窗关闭时也能安全复位）
+    pub fn trigger_timeout_bonk_if_pending(&self, app: &AppHandle, portal_id: &str, force: bool) {
+        let now = Instant::now();
+        let roamer_on = self.is_enabled();
+        let bonk_opt = {
+            let mut st = self.inner.lock().unwrap();
+            let ev = if force {
+                st.portal_local.force_timeout_bonk(portal_id)
+            } else {
+                st.portal_local.check_timeout(now, PORTAL_ACK_TIMEOUT_MS)
+            };
+            if ev.is_some() {
+                let bounds = crate::screen_coords::get_virtual_bounds();
+                let mon = bounds.primary();
+                let scale = mon.safe_scale();
+                let (wa_l, wa_t, wa_r, wa_b) = mon.work_area_tuple();
+                let dir = if st.portal_edge == "right" { -1.0 } else { 1.0 };
+                st.x = if st.portal_edge == "right" {
+                    (wa_r as f64) - 48.0 * scale
+                } else {
+                    (wa_l as f64) + 48.0 * scale
+                };
+                st.y = (wa_t as f64 + (wa_b - wa_t) as f64 * st.portal_y_ratio as f64)
+                    .clamp(wa_t as f64 + 60.0 * scale, wa_b as f64);
+                st.vx = dir * 220.0 * scale;
+                st.vy = -190.0 * scale;
+                st.facing = dir as i8;
+                st.swing_deg = -dir as f32 * 22.0;
+                st.mode = RoamMode::Jump;
+                st.say("（咚！）手机门没开，撞玻璃上捂鼻子……", 4);
+                st.window_shown = roamer_on;
+            }
+            ev
+        };
+
+        if let Some(bonk) = bonk_opt {
+            let portal_snap = self.inner.lock().unwrap().portal_local.clone();
+            if let Some(app_st) = app.try_state::<AppState>() {
+                let mut ps = app_st.portal_state.lock().unwrap();
+                *ps = portal_snap;
+            }
+            if roamer_on {
+                if let Some(w) = app.get_webview_window("roamer") {
+                    let _ = w.set_always_on_top(true);
+                    let _ = w.show();
+                }
+            }
+            let _ = app.emit("portal-transition", &bonk);
+        }
+    }
+
+    pub fn on_portal_ack(&self, app: &AppHandle, portal_id: Option<&str>) {
+        let now = Instant::now();
+        let ack_payload = {
+            let mut st = self.inner.lock().unwrap();
+            st.portal_local.on_ack(portal_id, now)
+        };
+        if let Some(payload) = ack_payload {
+            let portal_snap = self.inner.lock().unwrap().portal_local.clone();
+            if let Some(app_st) = app.try_state::<AppState>() {
+                let mut ps = app_st.portal_state.lock().unwrap();
+                *ps = portal_snap;
+            }
+            let _ = app.emit("portal-transition", &payload);
+        }
+    }
+
+    pub fn on_portal_return(
+        &self,
+        app: &AppHandle,
+        edge: &str,
+        y_ratio: f32,
+        vx: f32,
+        vy: f32,
+        reply_note: Option<String>,
+    ) {
+        let norm_edge = normalize_portal_edge(edge);
+        let yr = if y_ratio.is_finite() {
+            y_ratio.clamp(0.12, 0.88)
+        } else {
+            0.72
+        };
+        let bounds = crate::screen_coords::get_virtual_bounds();
+        let mon = bounds.primary();
+        let scale = mon.safe_scale();
+        let start_x = if norm_edge == "right" {
+            mon.right as f64 - 28.0 * scale
+        } else {
+            mon.left as f64 + 28.0 * scale
+        };
+        let start_y = (mon.top as f64 + mon.height() as f64 * yr as f64)
+            .clamp(mon.work_top as f64 + 60.0 * scale, mon.work_bottom as f64);
+        let in_vx = if vx.is_finite() && vx.abs() > 20.0 {
+            if norm_edge == "right" {
+                -vx.abs() as f64
+            } else {
+                vx.abs() as f64
+            }
+        } else if norm_edge == "right" {
+            -260.0 * scale
+        } else {
+            260.0 * scale
+        };
+        let in_vy = if vy.is_finite() {
+            vy.clamp(-420.0, -60.0) as f64
+        } else {
+            -200.0 * scale
+        };
+
+        let ret_payload = {
+            let mut st = self.inner.lock().unwrap();
+            st.x = start_x;
+            st.y = start_y;
+            st.vx = in_vx;
+            st.vy = in_vy;
+            st.facing = if norm_edge == "right" { -1 } else { 1 };
+            st.portal_edge = norm_edge;
+            st.portal_y_ratio = yr;
+            st.portal_return_started = Instant::now();
+            st.portal_return_note = reply_note
+                .clone()
+                .map(|s| s.trim().chars().take(60).collect::<String>())
+                .filter(|s| !s.is_empty());
+            st.mode = RoamMode::PortalReturn;
+            st.initialized = true;
+            st.portal_local.begin_return(norm_edge, yr, reply_note)
+        };
+
+        self.enabled.store(true, Ordering::Relaxed);
+        let portal_snap = self.inner.lock().unwrap().portal_local.clone();
+        if let Some(app_st) = app.try_state::<AppState>() {
+            {
+                let mut ps = app_st.portal_state.lock().unwrap();
+                *ps = portal_snap;
+            }
+            let _ = app_st
+                .layered_fx
+                .trigger_portal_edge_ripple(app, norm_edge, yr, 1800);
+        }
+        let _ = app.emit("portal-transition", &ret_payload);
+        if let Some(w) = app.get_webview_window("roamer") {
+            let _ = w.set_always_on_top(true);
+            let _ = w.show();
+        }
+        {
+            let mut st = self.inner.lock().unwrap();
+            st.window_shown = true;
+        }
+    }
+}
+
+fn spawn_portal_send_and_guard(
+    app: AppHandle,
+    portal_id: String,
+    edge: String,
+    y_ratio: f32,
+    vx_f: f32,
+    vy_f: f32,
+    carried_note: Option<String>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let send_res = crate::sync::send_portal_jump(
+            &app,
+            &portal_id,
+            &edge,
+            y_ratio,
+            vx_f,
+            vy_f,
+            carried_note.as_deref(),
+        )
+        .await;
+
+        if send_res.is_err() {
+            if let Some(app_st) = app.try_state::<AppState>() {
+                let roamer = app_st.roamer.clone();
+                roamer.trigger_timeout_bonk_if_pending(&app, &portal_id, true);
+            }
+            return;
+        }
+
+        if let Some(app_st) = app.try_state::<AppState>() {
+            app_st
+                .roamer
+                .mark_depart_sent(&portal_id, Instant::now());
+        }
+
+        tokio::time::sleep(Duration::from_millis(PORTAL_ACK_TIMEOUT_MS)).await;
+
+        if let Some(app_st) = app.try_state::<AppState>() {
+            let roamer = app_st.roamer.clone();
+            roamer.trigger_timeout_bonk_if_pending(&app, &portal_id, false);
+        }
+    });
 }
 
 impl RoamerInner {
@@ -758,11 +1353,25 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
             let foot_x_px = FOOT_X_LOGICAL * scale;
             let foot_y_px = FOOT_Y_LOGICAL * scale;
 
-            let (wa_l, wa_t, wa_r, wa_b) = window_watch::get_work_area();
+            let vbounds = crate::screen_coords::get_virtual_bounds();
             let cursor = window_watch::get_cursor_pos();
+            let (cur_px, cur_py) = {
+                let st = ctrl.inner.lock().unwrap();
+                (st.x as i32, st.y as i32)
+            };
+            let active_mon = if let Some((cx, cy)) = cursor {
+                if ctrl.inner.lock().unwrap().drag_grabbed {
+                    crate::screen_coords::monitor_for_point_in(&vbounds, cx, cy)
+                } else {
+                    crate::screen_coords::monitor_for_point_in(&vbounds, cur_px, cur_py)
+                }
+            } else {
+                crate::screen_coords::monitor_for_point_in(&vbounds, cur_px, cur_py)
+            };
+            let (wa_l, wa_t, wa_r, wa_b) = active_mon.work_area_tuple();
             let lbtn = window_watch::is_lbutton_down();
             let fullscreen = if frame_count % 12 == 0 {
-                window_watch::is_fullscreen_app_active()
+                crate::screen_coords::is_fullscreen_or_busy()
             } else {
                 false
             };
@@ -843,6 +1452,15 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
 
             let mut need_ledge_rescue_reward = false;
             let mut need_hideseek_reward = false;
+            let mut portal_event_to_emit: Option<PortalTransitionPayload> = None;
+            let mut portal_ripple_to_fire: Option<(&'static str, f32)> = None;
+            let mut portal_depart_to_send: Option<(String, &'static str, f32, f32, f32, Option<String>)> = None;
+            let mut portal_hide_win = false;
+            let mut spatial_to_emit: Option<SpatialAudioPayload> = None;
+            let spatial_enabled = app
+                .try_state::<AppState>()
+                .and_then(|s| s.v14_fx_config.lock().ok().map(|c| c.spatial_audio_enabled))
+                .unwrap_or(true);
             let maybe_emit: Option<(i32, i32, bool, RoamerFrame, bool)>;
             {
                 let mut st = ctrl.inner.lock().unwrap();
@@ -887,6 +1505,8 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                 // 若在拖拽中但鼠标左键已松开，立刻切回重力下落
                 if st.drag_grabbed && !lbtn {
                     st.drag_grabbed = false;
+                    st.edge_hold_edge = None;
+                    st.edge_hold_since = None;
                     st.mode = RoamMode::Jump;
                     st.vy = 30.0 * scale;
                 }
@@ -963,9 +1583,136 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                             // 鼠标正好拎在后颈处（脚底上方约 74 逻辑像素）
                             st.x = cx as f64;
                             st.y = (cy as f64) + 74.0 * scale;
+
+                            // 破壁穿屏边缘持续贴紧检测（>= 350ms 进入 PortalSqueeze）
+                            let edge_thresh = (22.0 * scale) as i32;
+                            let near_edge = if cx <= vbounds.left + edge_thresh {
+                                Some("left")
+                            } else if cx >= vbounds.right - edge_thresh {
+                                Some("right")
+                            } else {
+                                None
+                            };
+                            if let Some(edge) = near_edge {
+                                if st.edge_hold_edge == Some(edge) {
+                                    if let Some(since) = st.edge_hold_since {
+                                        if now.duration_since(since) >= Duration::from_millis(PORTAL_EDGE_HOLD_MS) {
+                                            let yr = ((st.y - vbounds.top as f64) / vbounds.height() as f64)
+                                                .clamp(0.12, 0.88) as f32;
+                                            st.mode = RoamMode::PortalSqueeze;
+                                            st.portal_edge = edge;
+                                            st.portal_y_ratio = yr;
+                                            st.portal_squeeze_started = now;
+                                            st.portal_ripple_fired = false;
+                                            portal_event_to_emit = Some(st.portal_local.begin_squeeze(edge, yr, 0.1));
+                                        }
+                                    }
+                                } else {
+                                    st.edge_hold_edge = Some(edge);
+                                    st.edge_hold_since = Some(now);
+                                }
+                            } else {
+                                st.edge_hold_edge = None;
+                                st.edge_hold_since = None;
+                            }
                         }
                         squash_x = 0.88;
                         squash_y = 1.14;
+                    }
+                    RoamMode::PortalSqueeze => {
+                        let elapsed_ms = now.duration_since(st.portal_squeeze_started).as_millis() as f32;
+                        let prog = (elapsed_ms / 520.0).clamp(0.0, 1.0);
+                        if !st.portal_ripple_fired {
+                            st.portal_ripple_fired = true;
+                            portal_ripple_to_fire = Some((st.portal_edge, st.portal_y_ratio));
+                        }
+                        squash_x = 1.0 - prog * 0.62;
+                        squash_y = 1.0 + prog * 0.42;
+                        st.swing_deg = if st.portal_edge == "right" { 14.0 * prog } else { -14.0 * prog };
+                        if !lbtn || prog >= 1.0 {
+                            let pid = format!(
+                                "ptl-{}-{}",
+                                chrono::Utc::now().timestamp_millis(),
+                                rand::thread_rng().gen_range(1000u32..9999u32)
+                            );
+                            let note = if st.carrying_note {
+                                st.note_text.clone()
+                            } else {
+                                None
+                            };
+                            let edge_val = st.portal_edge;
+                            let yr_val = st.portal_y_ratio;
+                            let p = st.portal_local.depart(
+                                pid.clone(),
+                                edge_val,
+                                yr_val,
+                                note.clone(),
+                                now,
+                            );
+                            portal_event_to_emit = Some(p);
+                            let vx_f = if edge_val == "right" { 380.0_f32 } else { -380.0_f32 };
+                            portal_depart_to_send = Some((pid, edge_val, yr_val, vx_f, -140.0_f32, note));
+                            st.mode = RoamMode::PortalInPhone;
+                            st.drag_grabbed = false;
+                            st.edge_hold_edge = None;
+                            st.edge_hold_since = None;
+                            st.window_shown = false;
+                            portal_hide_win = true;
+                        } else {
+                            let edge_val = st.portal_edge;
+                            let yr_val = st.portal_y_ratio;
+                            portal_event_to_emit = Some(
+                                st.portal_local
+                                    .begin_squeeze(edge_val, yr_val, prog),
+                            );
+                        }
+                    }
+                    RoamMode::PortalInPhone => {
+                        // 1200ms ACK 超时守护：超时自动弹出反向反弹并播 timeout_bonk（绝不卡死消失！）
+                        if let Some(bonk) = st.portal_local.check_timeout(now, PORTAL_ACK_TIMEOUT_MS) {
+                            portal_event_to_emit = Some(bonk);
+                            let dir = if st.portal_edge == "right" { -1.0 } else { 1.0 };
+                            st.x = if st.portal_edge == "right" {
+                                (wa_r as f64) - 48.0 * scale
+                            } else {
+                                (wa_l as f64) + 48.0 * scale
+                            };
+                            st.y = (wa_t as f64 + (wa_b - wa_t) as f64 * st.portal_y_ratio as f64)
+                                .clamp(wa_t as f64 + 60.0 * scale, wa_b as f64);
+                            st.vx = dir * 220.0 * scale;
+                            st.vy = -190.0 * scale;
+                            st.facing = dir as i8;
+                            st.swing_deg = -dir as f32 * 22.0;
+                            st.mode = RoamMode::Jump;
+                            st.say("（咚！）手机门没开，撞玻璃上捂鼻子……", 4);
+                        }
+                    }
+                    RoamMode::PortalReturn => {
+                        let g = 1650.0 * scale;
+                        st.vy += g * dt;
+                        st.x += st.vx * dt;
+                        st.y += st.vy * dt;
+                        squash_x = 0.90;
+                        squash_y = 1.12;
+                        let min_x = (wa_l as f64) + 60.0 * scale;
+                        let max_x = (wa_r as f64) - 60.0 * scale;
+                        st.x = st.x.clamp(min_x, max_x);
+                        if st.y >= wa_b as f64 || st.portal_return_started.elapsed() >= Duration::from_secs(3) {
+                            st.y = wa_b as f64;
+                            st.vy = 0.0;
+                            st.vx = (st.facing as f64) * 62.0 * scale;
+                            st.mode = RoamMode::Patrol;
+                            st.mode_until = now + Duration::from_secs(9);
+                            squash_x = 1.2;
+                            squash_y = 0.82;
+                            let reply_note = st.portal_return_note.take();
+                            if let Some(txt) = reply_note {
+                                st.say(&format!("从手机跳回来啦！带回：「{}」", txt), 5);
+                            } else {
+                                st.say("（啪嗒落地抖抖毛）从手机那边穿回来啦！", 4);
+                            }
+                            portal_event_to_emit = Some(st.portal_local.arrive());
+                        }
                     }
                     RoamMode::Patrol => {
                         st.swing_deg *= 0.8;
@@ -1608,9 +2355,32 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     st.ignoring_cursor = want_ignore;
                 }
 
-                let need_show = !st.window_shown;
+                let need_show = !st.window_shown && st.mode != RoamMode::PortalInPhone && !portal_hide_win;
                 if need_show {
                     st.window_shown = true;
+                }
+
+                // 3D 空间声场遥测：>=80ms 节流或状态/遮挡变化立即发射
+                if spatial_enabled {
+                    let occluded = st.mode == RoamMode::HideSeek && !st.hide_revealed;
+                    let mode_tag = st.mode.as_str();
+                    let changed = mode_tag != st.last_spatial_mode || occluded != st.last_spatial_occluded;
+                    if changed || now.duration_since(st.last_spatial_emit) >= Duration::from_millis(SPATIAL_EMIT_MIN_MS) {
+                        st.last_spatial_emit = now;
+                        st.last_spatial_mode = mode_tag;
+                        st.last_spatial_occluded = occluded;
+                        let src = if matches!(
+                            st.mode,
+                            RoamMode::PortalSqueeze | RoamMode::PortalInPhone | RoamMode::PortalReturn
+                        ) {
+                            "portal"
+                        } else {
+                            "roamer"
+                        };
+                        spatial_to_emit = Some(compute_spatial_audio_payload(
+                            src, st.x, st.y, &vbounds, occluded,
+                        ));
+                    }
                 }
 
                 let _ = (win_w_px, win_h_px);
@@ -1652,7 +2422,45 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
                     audio_beat: audio_beat_now,
                     audio_peak,
                 };
-                maybe_emit = Some((wx, wy, ignore_changed, frame, need_show));
+                maybe_emit = if st.mode == RoamMode::PortalInPhone || portal_hide_win {
+                    None
+                } else {
+                    Some((wx, wy, ignore_changed, frame, need_show))
+                };
+            }
+
+            // 锁外执行破壁穿屏副作用 & 空间声场发射
+            if portal_hide_win {
+                let _ = win.hide();
+            }
+            if let Some((edge, yr)) = portal_ripple_to_fire {
+                if let Some(app_st) = app.try_state::<AppState>() {
+                    let _ = app_st
+                        .layered_fx
+                        .trigger_portal_edge_ripple(&app, edge, yr, 1800);
+                }
+            }
+            if let Some(ref pev) = portal_event_to_emit {
+                let portal_snap = ctrl.inner.lock().unwrap().portal_local.clone();
+                if let Some(app_st) = app.try_state::<AppState>() {
+                    let mut ps = app_st.portal_state.lock().unwrap();
+                    *ps = portal_snap;
+                }
+                let _ = app.emit("portal-transition", pev);
+            }
+            if let Some((pid, edge, yr, vx_f, vy_f, note)) = portal_depart_to_send {
+                spawn_portal_send_and_guard(
+                    app.clone(),
+                    pid,
+                    edge.to_string(),
+                    yr,
+                    vx_f,
+                    vy_f,
+                    note,
+                );
+            }
+            if let Some(sp) = spatial_to_emit {
+                let _ = app.emit("pet-spatial-audio", &sp);
             }
 
             // 锁外持久化战绩、读取 PrebakeStore 安全奖励句并发射事件（绝不持 ctrl.inner 锁）
@@ -1697,4 +2505,88 @@ pub fn spawn_roamer_loop(app: AppHandle, ctrl: Arc<RoamerController>) {
             tokio::time::sleep(Duration::from_millis(33)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen_coords::{MonitorRect, VirtualScreenBounds};
+
+    #[test]
+    fn test_portal_state_ack_within_timeout() {
+        assert_eq!(PORTAL_ACK_TIMEOUT_MS, 2500);
+        let mut ps = PortalState::default();
+        let t0 = Instant::now();
+        let sq = ps.begin_squeeze("right", 0.65, 0.5);
+        assert_eq!(sq.phase, "squeeze");
+        assert_eq!(sq.edge, "right");
+
+        let dep = ps.depart("ptl-1".to_string(), "right", 0.65, Some("纸条".to_string()), t0);
+        assert_eq!(dep.phase, "depart");
+        assert!(ps.snapshot().in_phone);
+        assert_eq!(ps.snapshot().portal_id, "ptl-1");
+        assert_eq!(ps.snapshot().last_latency_ms, 0);
+        assert!(!ps.snapshot().paired);
+
+        // 发送成功前不误触发超时
+        assert!(ps.check_timeout(t0 + Duration::from_millis(5000), PORTAL_ACK_TIMEOUT_MS).is_none());
+
+        // send_portal_jump 成功后武装超时计时
+        ps.mark_depart_sent("ptl-1", t0 + Duration::from_millis(100));
+
+        // 400ms 内收到 ACK -> 进入 in_phone 并带回 latency_ms
+        let ack = ps.on_ack(Some("ptl-1"), t0 + Duration::from_millis(500));
+        assert!(ack.is_some());
+        let ack_p = ack.unwrap();
+        assert_eq!(ack_p.phase, "in_phone");
+        assert_eq!(ack_p.latency_ms, Some(400));
+        assert_eq!(ps.snapshot().last_latency_ms, 400);
+
+        // 已 ACK 后不会再触发超时撞玻璃
+        assert!(ps.check_timeout(t0 + Duration::from_millis(5000), PORTAL_ACK_TIMEOUT_MS).is_none());
+
+        // 返回 -> 抵达
+        let ret = ps.begin_return("left", 0.5, Some("回信".to_string()));
+        assert_eq!(ret.phase, "returning");
+        let arr = ps.arrive();
+        assert_eq!(arr.phase, "arrived");
+        assert!(!ps.snapshot().in_phone);
+        assert_eq!(ps.snapshot().portal_id, "");
+    }
+
+    #[test]
+    fn test_portal_state_timeout_bonk_and_force() {
+        let mut ps = PortalState::default();
+        let t0 = Instant::now();
+        ps.depart("ptl-2".to_string(), "left", 0.7, None, t0);
+        ps.mark_depart_sent("ptl-2", t0);
+        assert!(ps.check_timeout(t0 + Duration::from_millis(2000), PORTAL_ACK_TIMEOUT_MS).is_none());
+        let bonk = ps.check_timeout(t0 + Duration::from_millis(2500), PORTAL_ACK_TIMEOUT_MS);
+        assert!(bonk.is_some());
+        assert_eq!(bonk.unwrap().phase, "timeout_bonk");
+        assert_eq!(ps.phase, "timeout_bonk");
+        assert!(!ps.snapshot().in_phone);
+
+        // 发送失败/未配对立即强制撞玻璃
+        let mut ps2 = PortalState::default();
+        ps2.depart("ptl-3".to_string(), "right", 0.6, None, t0);
+        let forced = ps2.force_timeout_bonk("ptl-3");
+        assert!(forced.is_some());
+        assert_eq!(forced.unwrap().phase, "timeout_bonk");
+        assert!(!ps2.snapshot().in_phone);
+    }
+
+    #[test]
+    fn test_spatial_audio_occlusion_flip() {
+        let bounds = VirtualScreenBounds::from_monitors(vec![MonitorRect::default_primary()]);
+        let hidden = compute_spatial_audio_payload("roamer", 1920.0, 540.0, &bounds, true);
+        assert!(hidden.occluded);
+        assert!((hidden.occlusion_ratio - 0.85).abs() < 1e-4);
+        assert!((hidden.pan - 0.92).abs() < 1e-4);
+
+        let revealed = compute_spatial_audio_payload("roamer", 0.0, 540.0, &bounds, false);
+        assert!(!revealed.occluded);
+        assert_eq!(revealed.occlusion_ratio, 0.0);
+        assert!((revealed.pan - (-0.92)).abs() < 1e-4);
+    }
 }

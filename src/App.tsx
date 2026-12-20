@@ -26,6 +26,7 @@ import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
 import { PENDANT_LIST, type PendantId } from "./pet/accessories";
 import { renderPolaroidCardDataUrl } from "./pet/polaroidCard";
 import { PetSoundEngine } from "./pet/soundFx";
+import { setSpatialAudioEnabled, updateSpatialAudioState } from "./pet/spatialAudio";
 import { StreamingVoiceCursor } from "./pet/voiceSynth";
 import type { HormoneSnapshot, MoodKey, PetHitArea } from "./pet/types";
 import { BorderBeam } from "./components/ui/BorderBeam";
@@ -72,6 +73,11 @@ import type {
   PolaroidReadyHint,
   WeeklyReportData,
 } from "./lib/v10Types";
+import type {
+  PortalTransitionPayload,
+  SpatialAudioPayload,
+  V14FxConfig,
+} from "./lib/v14Types";
 import type {
   ConstellationGraph,
   DesktopSettings,
@@ -347,6 +353,8 @@ export const App: React.FC = () => {
   const [viewFace, setViewFace] = useState<"chat" | "room">("chat");
   const [roomSummary, setRoomSummary] = useState<RoomSummary | null>(null);
   const [roamerEnabled, setRoamerEnabled] = useState(false);
+  const roamerEnabledRef = useRef(false);
+  roamerEnabledRef.current = roamerEnabled;
   const [starMapOpen, setStarMapOpen] = useState(false);
   const [starGraph, setStarGraph] = useState<ConstellationGraph | null>(null);
   const [dreamsOpen, setDreamsOpen] = useState(false);
@@ -979,6 +987,40 @@ export const App: React.FC = () => {
           },
         });
       },
+      "pet-spatial-audio": (ev) => {
+        const p = ev.payload as SpatialAudioPayload | undefined;
+        if (p) updateSpatialAudioState(p);
+      },
+      "portal-transition": (ev) => {
+        const p = ev.payload as PortalTransitionPayload | undefined;
+        if (!p) return;
+        // 巡逻窗开启时由 RoamerOverlay 负责播放音效，避免双窗叠加回声
+        if (!roamerEnabledRef.current) {
+          if (p.phase === "depart") soundRef.current?.playPortalPop(p.edge, false);
+          else if (p.phase === "arrived") soundRef.current?.playPortalPop(p.edge, true);
+          else if (p.phase === "timeout_bonk") soundRef.current?.playPortalBonk(p.edge);
+        }
+        if (p.phase === "in_phone") {
+          toast("六本豆钻进手机啦！", {
+            description: p.note_preview
+              ? `顺手叼着纸条：「${p.note_preview}」`
+              : "在手机传呼机上摇一摇或侧滑就能甩回来",
+            duration: 5000,
+          });
+        } else if (p.phase === "timeout_bonk") {
+          toast("砰！手机那头没接住，撞玻璃弹回来了");
+          pushBubble("（揉揉鼻尖）呜……手机里没人接，玻璃好硬！");
+        } else if (p.phase === "arrived") {
+          toast.success(
+            p.latency_ms
+              ? `六本豆从手机跳回桌面啦（${Math.round(p.latency_ms)} ms）`
+              : "六本豆从手机跳回桌面啦"
+          );
+          if (p.note_preview) {
+            pushBubble(`从手机带回来一句话：「${p.note_preview}」`);
+          }
+        }
+      },
     },
     isTauri
   );
@@ -1051,6 +1093,11 @@ export const App: React.FC = () => {
           if (cancelled) return;
           const valid = (PENDANT_LIST.some((item) => item.id === pid) ? pid : "none") as PendantId;
           setPendant(valid);
+        })
+        .catch(() => {});
+      void invokeBackend<V14FxConfig>("get_v14_fx_config")
+        .then((cfg) => {
+          if (!cancelled && cfg) setSpatialAudioEnabled(Boolean(cfg.spatial_audio_enabled));
         })
         .catch(() => {});
 

@@ -74,6 +74,58 @@
     form.bar { display: flex; gap: 8px; padding: 8px 12px 10px; background: rgba(13,8,20,.92); }
     form.bar input { flex: 1; border-radius: 14px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #fff; padding: 10px 13px; font-size: 14px; outline: none; }
     form.bar button { border: 0; border-radius: 14px; background: linear-gradient(135deg, #f43f5e, #db2777); color: #fff; font-weight: 600; padding: 0 18px; cursor: pointer; }
+    /* v0.14.0 破壁穿屏双向接力舞台 */
+    #portalOverlay { position: fixed; inset: 0; z-index: 95; display: none; overflow: hidden; background: rgba(8,4,14,.74); backdrop-filter: blur(10px); touch-action: pan-y; }
+    #portalOverlay.open { display: block; }
+    .portal-rift { position: absolute; top: 8%; bottom: 8%; width: 24px; pointer-events: none; opacity: 0; filter: blur(3px); transition: opacity .26s ease; }
+    #portalOverlay.open .portal-rift { opacity: 1; }
+    .portal-rift.left { left: 0; background: linear-gradient(90deg, rgba(251,113,133,.95), rgba(251,191,36,.48) 42%, transparent); }
+    .portal-rift.right { right: 0; background: linear-gradient(270deg, rgba(251,113,133,.95), rgba(251,191,36,.48) 42%, transparent); }
+    .portal-stage { position: absolute; left: 50%; width: min(92vw, 356px); transform: translate(-50%, -50%); top: var(--portal-y, 48%); }
+    .portal-card { position: relative; border-radius: 26px; border: 1px solid rgba(251,191,36,.38); background: linear-gradient(165deg, rgba(35,14,34,.96), rgba(14,8,22,.98)); padding: 18px 18px 16px; box-shadow: 0 26px 70px rgba(0,0,0,.78), 0 0 38px rgba(244,63,94,.28); text-align: center; will-change: transform, opacity; }
+    .portal-card.enter-left { animation: portalInLeft .62s cubic-bezier(.18,1.38,.36,1) both; }
+    .portal-card.enter-right { animation: portalInRight .62s cubic-bezier(.18,1.38,.36,1) both; }
+    .portal-card.exit-left { animation: portalOutLeft .42s cubic-bezier(.5,-.2,.9,.2) both; }
+    .portal-card.exit-right { animation: portalOutRight .42s cubic-bezier(.5,-.2,.9,.2) both; }
+    @keyframes portalInLeft {
+      0% { opacity: 0; transform: translateX(-88vw) scaleX(.55) scaleY(1.22) skewY(-8deg); }
+      56% { opacity: 1; transform: translateX(18px) scaleX(1.08) scaleY(.92) skewY(2deg); }
+      80% { transform: translateX(-6px) scaleX(.97) scaleY(1.03); }
+      100% { opacity: 1; transform: translateX(0) scale(1); }
+    }
+    @keyframes portalInRight {
+      0% { opacity: 0; transform: translateX(88vw) scaleX(.55) scaleY(1.22) skewY(8deg); }
+      56% { opacity: 1; transform: translateX(-18px) scaleX(1.08) scaleY(.92) skewY(-2deg); }
+      80% { transform: translateX(6px) scaleX(.97) scaleY(1.03); }
+      100% { opacity: 1; transform: translateX(0) scale(1); }
+    }
+    @keyframes portalOutLeft {
+      0% { opacity: 1; transform: translateX(0) scale(1); }
+      100% { opacity: 0; transform: translateX(-95vw) scaleX(.38) scaleY(1.32) skewY(8deg); }
+    }
+    @keyframes portalOutRight {
+      0% { opacity: 1; transform: translateX(0) scale(1); }
+      100% { opacity: 0; transform: translateX(95vw) scaleX(.38) scaleY(1.32) skewY(-8deg); }
+    }
+    .portal-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 11px; color: #fde68a; }
+    .portal-badge { padding: 2px 9px; border-radius: 999px; border: 1px solid rgba(251,113,133,.4); background: rgba(244,63,94,.16); color: #fecdd3; font-size: 10.5px; }
+    .portal-close { border: 0; background: rgba(255,255,255,.08); color: #e4e4e7; border-radius: 999px; width: 24px; height: 24px; cursor: pointer; line-height: 24px; font-size: 13px; }
+    .portal-pet-wrap { position: relative; display: flex; align-items: center; justify-content: center; margin: 2px auto 8px; height: 114px; }
+    .portal-pet-svg { width: 110px; height: 110px; filter: drop-shadow(0 12px 22px rgba(244,63,94,.35)); animation: portalBob 2.1s ease-in-out infinite; }
+    @keyframes portalBob {
+      0%, 100% { transform: translateY(0) rotate(-1.5deg); }
+      50% { transform: translateY(-6px) rotate(1.5deg); }
+    }
+    .portal-note { margin: 4px 0 12px; padding: 9px 12px; border-radius: 14px; border: 1px dashed rgba(251,191,36,.42); background: rgba(251,191,36,.08); color: #fef3c7; font-size: 13px; line-height: 1.5; word-break: break-word; }
+    .portal-reply { width: 100%; border-radius: 12px; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.38); color: #fff; padding: 9px 12px; font-size: 13px; outline: none; margin-bottom: 10px; }
+    .portal-reply:focus { border-color: rgba(251,113,133,.7); }
+    .portal-swipe-track { position: relative; height: 52px; border-radius: 999px; border: 1px solid rgba(251,113,133,.46); background: linear-gradient(90deg, rgba(225,29,72,.22), rgba(20,12,30,.92), rgba(251,191,36,.22)); display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; touch-action: none; cursor: grab; }
+    .portal-swipe-label { font-size: 13px; font-weight: 600; color: #ffe4e6; letter-spacing: .3px; pointer-events: none; padding: 0 54px; white-space: nowrap; }
+    .portal-swipe-thumb { position: absolute; left: 5px; width: 42px; height: 42px; border-radius: 999px; background: linear-gradient(135deg, #fb7185, #f59e0b); color: #190a18; font-weight: 800; font-size: 16px; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(244,63,94,.52); transition: transform .18s ease-out; }
+    .portal-actions { display: flex; gap: 8px; margin-top: 9px; align-items: center; justify-content: space-between; }
+    .portal-sub-btn { flex: 1; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.06); color: #ffe4e6; border-radius: 12px; padding: 8px 10px; font-size: 11.5px; cursor: pointer; }
+    .portal-sub-btn.primary { border-color: rgba(251,113,133,.5); background: rgba(244,63,94,.22); font-weight: 600; }
+    .portal-hint { margin-top: 7px; font-size: 10.5px; color: rgba(255,241,242,.58); }
   </style>
 </head>
 <body>
@@ -129,6 +181,53 @@
     </div>
   </div>
 
+  <div id="portalOverlay" role="dialog" aria-modal="true" aria-label="破壁穿屏接力">
+    <div class="portal-rift left" id="portalRift"></div>
+    <div class="portal-stage" id="portalStage">
+      <div class="portal-card" id="portalCard">
+        <div class="portal-top">
+          <span class="portal-badge" id="portalDirBadge">穿屏抵达</span>
+          <button type="button" class="portal-close" id="portalCloseBtn" aria-label="收起">×</button>
+        </div>
+        <div class="portal-pet-wrap">
+          <svg class="portal-pet-svg" viewBox="0 0 120 120" aria-hidden="true">
+            <defs>
+              <radialGradient id="petGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#fffdf9"/>
+                <stop offset="100%" stop-color="#fde8e8"/>
+              </radialGradient>
+            </defs>
+            <ellipse cx="32" cy="54" rx="14" ry="24" transform="rotate(-18 32 54)" fill="url(#petGlow)" stroke="#fecdd3" stroke-width="2"/>
+            <ellipse cx="88" cy="54" rx="14" ry="24" transform="rotate(18 88 54)" fill="url(#petGlow)" stroke="#fecdd3" stroke-width="2"/>
+            <circle cx="60" cy="58" r="32" fill="url(#petGlow)" stroke="#fecdd3" stroke-width="2"/>
+            <path d="M52 28 Q60 15 68 28 Q60 33 52 28Z" fill="#fb7185"/>
+            <circle cx="48" cy="54" r="4.8" fill="#1e1120"/>
+            <circle cx="72" cy="54" r="4.8" fill="#1e1120"/>
+            <circle cx="49.5" cy="52.4" r="1.6" fill="#fff"/>
+            <circle cx="73.5" cy="52.4" r="1.6" fill="#fff"/>
+            <ellipse cx="40" cy="64" rx="6" ry="3.4" fill="rgba(251,113,133,.52)"/>
+            <ellipse cx="80" cy="64" rx="6" ry="3.4" fill="rgba(251,113,133,.52)"/>
+            <ellipse cx="60" cy="63" rx="4.2" ry="3" fill="#2a1628"/>
+            <path d="M53 70 Q60 76 67 70" fill="none" stroke="#3b1d36" stroke-width="2.4" stroke-linecap="round"/>
+            <rect x="44" y="75" width="32" height="19" rx="4" transform="rotate(-6 60 84)" fill="#fef3c7" stroke="#fbbf24" stroke-width="1.8"/>
+            <path d="M45 76 L60 87 L75 76" fill="none" stroke="#f59e0b" stroke-width="1.5"/>
+          </svg>
+        </div>
+        <div class="portal-note" id="portalNote">从电脑钻过来啦！</div>
+        <input class="portal-reply" id="portalReplyInp" maxlength="60" placeholder="顺手夹一句短便签带回电脑（可选）" autocomplete="off" />
+        <div class="portal-swipe-track" id="portalSwipeTrack">
+          <div class="portal-swipe-thumb" id="portalSwipeThumb">⇄</div>
+          <span class="portal-swipe-label" id="portalSwipeLabel">往右一甩 · 飞回电脑</span>
+        </div>
+        <div class="portal-actions">
+          <button type="button" class="portal-sub-btn" id="portalMotionBtn" style="display:none">启用摇一摇甩回</button>
+          <button type="button" class="portal-sub-btn primary" id="portalReturnBtn">立即甩回电脑</button>
+        </div>
+        <div class="portal-hint" id="portalHint">已自动秒回 ACK · 摇晃手机或侧滑就能把它送回电脑</div>
+      </div>
+    </div>
+  </div>
+
   <script src="./crypto.js"></script>
   <script>
     const API = "../api";
@@ -146,6 +245,12 @@
     let audioUnlocked = false;
     const cmdCooldowns = new Map();
     const seen = new Set();
+    const portalHandledIds = new Set();
+    let activePortal = null;
+    let portalReturning = false;
+    let motionBound = false;
+    let lastShakeAt = 0;
+    let lastGravity = { x: 0, y: 0, z: 9.81 };
     const $ = (id) => document.getElementById(id);
 
     const CMD_LABELS = {
@@ -155,7 +260,231 @@
       check_in: "查岗",
       night_pact_25m: "25m护短",
       calm_heartbeat: "安抚心跳",
+      portal_ack: "破壁应答",
+      portal_return: "甩回电脑",
     };
+
+    function playPortalFx(isReturn) {
+      if (!audioUnlocked || !audioCtx || audioCtx.state !== "running") return;
+      try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = isReturn ? "triangle" : "sine";
+        if (isReturn) {
+          osc.frequency.setValueAtTime(340, now);
+          osc.frequency.exponentialRampToValueAtTime(980, now + 0.14);
+        } else {
+          osc.frequency.setValueAtTime(190, now);
+          osc.frequency.exponentialRampToValueAtTime(640, now + 0.11);
+          osc.frequency.exponentialRampToValueAtTime(420, now + 0.21);
+        }
+        gain.gain.setValueAtTime(0.0008, now);
+        gain.gain.linearRampToValueAtTime(0.14, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      } catch {}
+    }
+
+    function sendPortalAck(portalId) {
+      if (!creds || !portalId) return;
+      const ackObj = {
+        role: "user",
+        kind: "cmd",
+        text: "portal_ack",
+        payload: {
+          cmd: "portal_ack",
+          portal_id: portalId,
+          ts_ms: Date.now(),
+        },
+        ts: new Date().toTimeString().slice(0, 5),
+      };
+      void sendCipherPayload(ackObj).catch(() => {});
+    }
+
+    function closePortalOverlay() {
+      $("portalOverlay").classList.remove("open");
+      activePortal = null;
+      portalReturning = false;
+      const thumb = $("portalSwipeThumb");
+      if (thumb) thumb.style.transform = "translateX(0px)";
+    }
+
+    function updateMotionButtonState() {
+      const btn = $("portalMotionBtn");
+      if (!btn) return;
+      if (typeof window.DeviceMotionEvent === "undefined") {
+        btn.style.display = "none";
+        return;
+      }
+      if (typeof window.DeviceMotionEvent.requestPermission === "function" && !motionBound) {
+        btn.style.display = "inline-block";
+        btn.textContent = "启用摇一摇甩回";
+      } else {
+        btn.style.display = "none";
+      }
+    }
+
+    function handleDeviceMotion(ev) {
+      if (!activePortal || portalReturning) return;
+      const acc = ev.acceleration;
+      const accG = ev.accelerationIncludingGravity;
+      let ax = 0, ay = 0, az = 0;
+      if (acc && (acc.x !== null || acc.y !== null || acc.z !== null)) {
+        ax = Number(acc.x || 0);
+        ay = Number(acc.y || 0);
+        az = Number(acc.z || 0);
+      } else if (accG) {
+        const gx = Number(accG.x || 0);
+        const gy = Number(accG.y || 0);
+        const gz = Number(accG.z || 0);
+        ax = gx - lastGravity.x;
+        ay = gy - lastGravity.y;
+        az = gz - lastGravity.z;
+        lastGravity = { x: gx, y: gy, z: gz };
+      } else {
+        return;
+      }
+      const mag = Math.sqrt(ax * ax + ay * ay + az * az);
+      const shakeG = mag / 9.81;
+      const now = Date.now();
+      if (mag > 15 && now - lastShakeAt > 1200) {
+        lastShakeAt = now;
+        void triggerPortalReturn({
+          vx: Number((ax * 60).toFixed(1)),
+          vy: Number((ay * 60).toFixed(1)),
+          shake_g: Number(shakeG.toFixed(2)),
+        });
+      }
+    }
+
+    function bindDeviceMotionIfPossible() {
+      if (motionBound || typeof window.DeviceMotionEvent === "undefined") return;
+      if (typeof window.DeviceMotionEvent.requestPermission === "function") {
+        updateMotionButtonState();
+        return;
+      }
+      try {
+        window.addEventListener("devicemotion", handleDeviceMotion);
+        motionBound = true;
+      } catch {}
+      updateMotionButtonState();
+    }
+
+    async function requestMotionPermission() {
+      if (typeof window.DeviceMotionEvent === "undefined") return;
+      if (typeof window.DeviceMotionEvent.requestPermission !== "function") {
+        bindDeviceMotionIfPossible();
+        return;
+      }
+      try {
+        const perm = await window.DeviceMotionEvent.requestPermission();
+        if (perm === "granted") {
+          window.addEventListener("devicemotion", handleDeviceMotion);
+          motionBound = true;
+          $("portalHint").textContent = "摇一摇已就绪！轻甩手机即可送回电脑";
+        } else {
+          $("portalHint").textContent = "未授予传感器权限，可直接用上方滑块甩回电脑";
+        }
+      } catch {
+        $("portalHint").textContent = "传感器不可用，可直接用上方滑块甩回电脑";
+      }
+      updateMotionButtonState();
+    }
+
+    function showPortalOverlay(item) {
+      const p = item.payload || {};
+      const portalId = String(p.portal_id || item.portal_id || `p-${Date.now()}`);
+      const pcEdge = (p.edge === "left" || p.edge === "right") ? p.edge : "right";
+      // 镜像方向：PC 从 right 钻出 → 手机从 left 撞入；PC 从 left → 手机从 right 撞入
+      const entryEdge = pcEdge === "right" ? "left" : "right";
+      const yRaw = Number(p.y_ratio ?? item.y_ratio ?? 0.48);
+      const yRatio = Number.isFinite(yRaw) ? Math.max(0.22, Math.min(0.76, yRaw)) : 0.48;
+      const noteText = String(p.carried_note || p.note || item.text || "从电脑钻过来啦！");
+
+      activePortal = {
+        portal_id: portalId,
+        pc_edge: pcEdge,
+        entry_edge: entryEdge,
+        y_ratio: yRatio,
+      };
+      portalReturning = false;
+
+      const overlay = $("portalOverlay");
+      const rift = $("portalRift");
+      const stage = $("portalStage");
+      const card = $("portalCard");
+      const thumb = $("portalSwipeThumb");
+      const track = $("portalSwipeTrack");
+      const label = $("portalSwipeLabel");
+
+      rift.className = `portal-rift ${entryEdge}`;
+      stage.style.setProperty("--portal-y", `${Math.round(yRatio * 100)}%`);
+      $("portalDirBadge").textContent = entryEdge === "left" ? "从左侧玻璃撞入" : "从右侧玻璃撞入";
+      $("portalNote").textContent = noteText;
+      $("portalReplyInp").value = "";
+      $("portalHint").textContent = "已自动秒回 ACK · 摇晃手机或侧滑就能把它送回电脑";
+      label.textContent = pcEdge === "right" ? "往左一甩 · 飞回电脑" : "往右一甩 · 飞回电脑";
+      thumb.style.left = pcEdge === "right" ? "auto" : "5px";
+      thumb.style.right = pcEdge === "right" ? "5px" : "auto";
+      thumb.style.transform = "translateX(0px)";
+      track.dataset.returnEdge = entryEdge;
+
+      card.className = "portal-card";
+      void card.offsetWidth;
+      card.classList.add(entryEdge === "left" ? "enter-left" : "enter-right");
+      overlay.classList.add("open");
+
+      try { navigator.vibrate?.([18, 30, 14]); } catch {}
+      playPortalFx(false);
+      bindDeviceMotionIfPossible();
+    }
+
+    async function triggerPortalReturn(opts) {
+      if (!activePortal || portalReturning || !creds) return;
+      portalReturning = true;
+      unlockAudio();
+      const info = activePortal;
+      const returnEdge = info.entry_edge; // 沿原路甩回电脑端
+      const replyNote = ($("portalReplyInp").value || "").trim().slice(0, 60);
+      const card = $("portalCard");
+      const rift = $("portalRift");
+      rift.className = `portal-rift ${returnEdge}`;
+      card.className = "portal-card";
+      void card.offsetWidth;
+      card.classList.add(returnEdge === "left" ? "exit-left" : "exit-right");
+      playPortalFx(true);
+      try { navigator.vibrate?.([14, 24]); } catch {}
+
+      const retObj = {
+        role: "user",
+        kind: "cmd",
+        text: "portal_return",
+        payload: {
+          cmd: "portal_return",
+          portal_id: info.portal_id,
+          edge: returnEdge,
+          y_ratio: info.y_ratio,
+          vx: Number(opts?.vx ?? (returnEdge === "left" ? -680 : 680)),
+          vy: Number(opts?.vy ?? -120),
+          shake_g: Number(opts?.shake_g ?? 0),
+          reply_note: replyNote,
+          ts_ms: Date.now(),
+        },
+        ts: new Date().toTimeString().slice(0, 5),
+      };
+      try {
+        const d = await sendCipherPayload(retObj);
+        if (d && d.id) appendChip(d.id, `已甩回电脑${replyNote ? " · 「" + replyNote + "」" : ""}`);
+        $("statusBar").textContent = "小狗已飞回电脑屏幕！";
+      } catch {
+        $("statusBar").textContent = "网络波动，回弹信号可能延迟";
+      }
+      setTimeout(closePortalOverlay, 440);
+    }
 
     function unlockAudio() {
       try {
@@ -300,8 +629,33 @@
         if (isRecent) showHeartbeatOverlay(item);
         return;
       }
+      if (kind === "portal_jump") {
+        seen.add(id);
+        const p = item.payload || {};
+        const portalId = String(p.portal_id || item.portal_id || id);
+        if (portalHandledIds.has(portalId)) return;
+        const rawTs = Number(p.ts_ms || p.ts || 0);
+        const tsMs = rawTs ? normalizeDeadlineMs(rawTs) : 0;
+        const isFresh = tsMs > 0 ? (Date.now() - tsMs < 2 * 60 * 1000) : initialLoaded;
+        const chipId = `portal-chip-${id}`;
+        if (isFresh) {
+          portalHandledIds.add(portalId);
+          // 0ms 立即自动回发 ACK 给电脑端（<350ms 确认接收）
+          sendPortalAck(portalId);
+          showPortalOverlay(item);
+          appendChip(chipId, `破壁抵达 · ${String(p.carried_note || p.note || item.text || "钻进手机啦")}`);
+        } else {
+          appendChip(chipId, `历史穿屏 · ${String(p.carried_note || p.note || item.text || "已跳过旧事件")}`);
+        }
+        return;
+      }
       if (kind === "cmd") {
-        const cmdName = item.payload?.cmd || "";
+        const cmdName = item.payload?.cmd || item.text || "";
+        // 静默过滤 portal_ack 回显，避免聊天区出现多余噪音 chip
+        if (cmdName === "portal_ack") {
+          seen.add(id);
+          return;
+        }
         const label = CMD_LABELS[cmdName] || item.text || cmdName || "指令";
         const dir = item.role === "user" ? "已发送" : "桌面同步";
         appendChip(id, `${dir} · ${label}${item.ts ? " · " + item.ts : ""}`);
@@ -489,6 +843,7 @@
     $("logoutBtn").onclick = () => {
       closeSSE();
       stopHeartbeatFx();
+      closePortalOverlay();
       if (pactTimer) {
         clearInterval(pactTimer);
         pactTimer = null;
@@ -517,6 +872,57 @@
       stopHeartbeatFx();
       void sendCmd("calm_heartbeat", "安抚心跳");
     };
+
+    $("portalCloseBtn").onclick = closePortalOverlay;
+    $("portalMotionBtn").onclick = () => { void requestMotionPermission(); };
+    $("portalReturnBtn").onclick = () => {
+      const dir = activePortal?.entry_edge === "left" ? -1 : 1;
+      void triggerPortalReturn({ vx: dir * 720, vy: -90, shake_g: 0 });
+    };
+
+    (function bindPortalSwipe() {
+      const track = $("portalSwipeTrack");
+      const thumb = $("portalSwipeThumb");
+      let startX = 0, startY = 0, startT = 0, dragging = false;
+      const getThreshold = () => Math.max(76, (track.clientWidth || 260) * 0.34);
+      track.addEventListener("pointerdown", (e) => {
+        if (!activePortal || portalReturning) return;
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        startT = performance.now();
+        thumb.style.transition = "none";
+        try { track.setPointerCapture(e.pointerId); } catch {}
+      });
+      track.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const maxShift = Math.max(80, (track.clientWidth || 260) - 56);
+        const clamped = Math.max(-maxShift, Math.min(maxShift, dx));
+        thumb.style.transform = `translateX(${clamped}px)`;
+      });
+      const finish = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        thumb.style.transition = "transform .18s ease-out";
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        const dt = Math.max(0.05, (performance.now() - startT) / 1000);
+        const vx = dx / dt;
+        const vy = dy / dt;
+        if (Math.abs(dx) >= getThreshold() || Math.abs(vx) > 520) {
+          void triggerPortalReturn({
+            vx: Number(vx.toFixed(1)),
+            vy: Number(vy.toFixed(1)),
+            shake_g: 0,
+          });
+        } else {
+          thumb.style.transform = "translateX(0px)";
+        }
+      };
+      track.addEventListener("pointerup", finish);
+      track.addEventListener("pointercancel", finish);
+    })();
 
     $("sendForm").onsubmit = async (e) => {
       e.preventDefault();

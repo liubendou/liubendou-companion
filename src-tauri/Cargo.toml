@@ -1,6 +1,6 @@
 [package]
 name = "neko-yandere-companion"
-version = "0.13.0"
+version = "0.14.0"
 description = "Liubendou Companion (六本豆) — Local-first Windows AI desktop companion powered by Tauri 2, Rust, and llama.cpp (4B GGUF)"
 authors = ["liubendou <liubendou@users.noreply.github.com>"]
 license = "AGPL-3.0-only"

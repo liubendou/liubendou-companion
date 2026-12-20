@@ -38,7 +38,13 @@ import type {
   StoryArcStatus,
   WeeklyReportData,
 } from "../lib/v10Types";
+import type {
+  PortalStatus,
+  PortalTransitionPayload,
+  V14FxConfig,
+} from "../lib/v14Types";
 import { useTauriEvents } from "../lib/useTauriEvents";
+import { setSpatialAudioEnabled } from "../pet/spatialAudio";
 import { isVoiceSynthEnabled, setVoiceSynthEnabled } from "../pet/voiceSynth";
 import { WeeklyReportModal } from "./WeeklyReportModal";
 
@@ -117,6 +123,18 @@ const StudioApp: React.FC = () => {
   const [pendant, setPendant] = useState<PendantId>("none");
   const [intimacy, setIntimacy] = useState(0);
   const [voiceSynthOn, setVoiceSynthOn] = useState<boolean>(() => isVoiceSynthEnabled());
+  const [v14Fx, setV14Fx] = useState<V14FxConfig>({
+    beat_ripple_enabled: true,
+    spatial_audio_enabled: true,
+    breath_fog_win32: true,
+  });
+  const [portalStatus, setPortalStatus] = useState<PortalStatus>({
+    in_phone: false,
+    edge: "right",
+    portal_id: "",
+    last_latency_ms: 0,
+    paired: false,
+  });
   const [weeklyOpen, setWeeklyOpen] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState<WeeklyReportData | null>(null);
   const [weeklyLoading, setWeeklyLoading] = useState(false);
@@ -173,7 +191,7 @@ const StudioApp: React.FC = () => {
   const refreshCompanion = useCallback(async () => {
     if (!isTauri) return;
     try {
-      const [st, rm, au, ds, ss, am, rs, pd] = await Promise.all([
+      const [st, rm, au, ds, ss, am, rs, pd, fxCfg, ptSt] = await Promise.all([
         call<{
           user_nickname: string;
           fourth_wall_enabled: boolean;
@@ -187,6 +205,18 @@ const StudioApp: React.FC = () => {
         call<boolean>("get_audio_meter_enabled").catch(() => true),
         call<RoamerStats>("get_roamer_stats").catch(() => ({ ledge_rescues: 0, hideseek_wins: 0 })),
         call<string>("get_pendant").catch(() => "none"),
+        call<V14FxConfig>("get_v14_fx_config").catch(() => ({
+          beat_ripple_enabled: true,
+          spatial_audio_enabled: true,
+          breath_fog_win32: true,
+        })),
+        call<PortalStatus>("get_portal_status").catch(() => ({
+          in_phone: false,
+          edge: "right",
+          portal_id: "",
+          last_latency_ms: 0,
+          paired: false,
+        })),
       ]);
       setNickname(st.user_nickname || "");
       setFourthWall(st.fourth_wall_enabled !== false);
@@ -201,6 +231,11 @@ const StudioApp: React.FC = () => {
       setPendant(
         (PENDANT_LIST.some((item) => item.id === pd) ? pd : "none") as PendantId
       );
+      if (fxCfg) {
+        setV14Fx(fxCfg);
+        setSpatialAudioEnabled(Boolean(fxCfg.spatial_audio_enabled));
+      }
+      if (ptSt) setPortalStatus(ptSt);
     } catch {
       // ignore
     }
@@ -284,6 +319,25 @@ const StudioApp: React.FC = () => {
       },
       "audio-meter-toggled": (ev) => {
         setAudioMeterEnabled(Boolean(ev.payload));
+      },
+      "portal-transition": (ev) => {
+        const p = ev.payload as PortalTransitionPayload | undefined;
+        if (!p) return;
+        setPortalStatus((prev) => ({
+          ...prev,
+          in_phone: p.phase === "in_phone" || p.phase === "depart",
+          edge: p.edge || prev.edge,
+          portal_id: p.portal_id || prev.portal_id,
+          last_latency_ms:
+            typeof p.latency_ms === "number" && p.latency_ms > 0
+              ? p.latency_ms
+              : prev.last_latency_ms,
+        }));
+        if (p.phase === "in_phone" || p.phase === "arrived" || p.phase === "timeout_bonk") {
+          void call<PortalStatus>("get_portal_status")
+            .then((s) => s && setPortalStatus(s))
+            .catch(() => {});
+        }
       },
     },
     isTauri
@@ -734,6 +788,150 @@ const StudioApp: React.FC = () => {
                   <code className="text-amber-200">Ctrl+Shift+H</code> 老板键一键隐身/恢复 ·{" "}
                   <code className="text-amber-200">Esc</code> 关闭任意浮窗
                 </p>
+              </section>
+
+              <section className="rounded-2xl border border-rose-400/25 bg-gradient-to-br from-rose-500/[0.06] via-white/[0.025] to-amber-400/[0.04] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[13px] font-semibold text-amber-100">
+                      v0.14《破壁与呼吸》实验室
+                    </h2>
+                    <p className="text-[10.5px] text-zinc-400">
+                      声波玻璃涟漪 · 3D 桌面空间声场 · 纯 Win32 哈气雾面 · 手机破壁双向穿屏
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10.5px]">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 tabular-nums ${
+                        portalStatus.in_phone
+                          ? "border-amber-300/50 bg-amber-500/18 text-amber-100"
+                          : portalStatus.paired
+                            ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-100"
+                            : "border-white/10 bg-white/[0.04] text-zinc-400"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          portalStatus.in_phone
+                            ? "animate-pulse bg-amber-300"
+                            : portalStatus.paired
+                              ? "bg-emerald-400"
+                              : "bg-zinc-500"
+                        }`}
+                      />
+                      {portalStatus.in_phone
+                        ? "小狗在手机里"
+                        : portalStatus.paired
+                          ? "传呼机已配对"
+                          : "传呼机未配对"}
+                      {portalStatus.last_latency_ms > 0
+                        ? ` · ${Math.round(portalStatus.last_latency_ms)} ms`
+                        : ""}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 text-[11.5px]">
+                  {(
+                    [
+                      { key: "beat_ripple_enabled", label: "声波玻璃涟漪" },
+                      { key: "spatial_audio_enabled", label: "3D 桌面空间声场" },
+                      { key: "breath_fog_win32", label: "纯 Win32 哈气雾面" },
+                    ] as const
+                  ).map((item) => {
+                    const on = Boolean(v14Fx[item.key]);
+                    return (
+                      <button
+                        key={item.key}
+                        onClick={async () => {
+                          const prev = v14Fx;
+                          const next: V14FxConfig = { ...prev, [item.key]: !on };
+                          setV14Fx(next);
+                          if (item.key === "spatial_audio_enabled") {
+                            setSpatialAudioEnabled(next.spatial_audio_enabled);
+                          }
+                          try {
+                            const saved = await call<V14FxConfig>("set_v14_fx_config", {
+                              beatRippleEnabled: next.beat_ripple_enabled,
+                              spatialAudioEnabled: next.spatial_audio_enabled,
+                              breathFogWin32: next.breath_fog_win32,
+                            });
+                            if (saved) {
+                              setV14Fx(saved);
+                              setSpatialAudioEnabled(Boolean(saved.spatial_audio_enabled));
+                            }
+                            flash(`${item.label}已${next[item.key] ? "开启" : "关闭"}`);
+                          } catch (e) {
+                            setV14Fx(prev);
+                            if (item.key === "spatial_audio_enabled") {
+                              setSpatialAudioEnabled(prev.spatial_audio_enabled);
+                            }
+                            flash(String(e), "err");
+                          }
+                        }}
+                        className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 transition ${
+                          on
+                            ? "border-rose-400/45 bg-rose-500/16 text-rose-50"
+                            : "border-white/[0.08] bg-black/25 text-zinc-400 hover:text-zinc-100"
+                        }`}
+                      >
+                        <span className="truncate">{item.label}</span>
+                        <span
+                          className={`ml-2 h-2 w-2 shrink-0 rounded-full ${
+                            on ? "bg-rose-400 shadow-[0_0_8px_#fb7185]" : "bg-zinc-600"
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2 text-[11.5px]">
+                  {[
+                    {
+                      label: "呼气起雾",
+                      fn: () =>
+                        call("trigger_breath_fog", { text: "还不理我…", durationMs: 11000 }),
+                    },
+                    {
+                      label: "红线牵引",
+                      fn: () =>
+                        call("trigger_layered_fx", {
+                          kind: "cursor_elastic_leash",
+                          durationMs: 9000,
+                        }),
+                    },
+                    {
+                      label: "声波涟漪",
+                      fn: () =>
+                        call("trigger_layered_fx", {
+                          kind: "beat_glass_ripple",
+                          durationMs: 2200,
+                        }),
+                    },
+                    {
+                      label: "破壁钻进手机",
+                      fn: () =>
+                        call("trigger_portal_jump", {
+                          edge: "right",
+                          yRatio: 0.48,
+                          note: "从电脑钻过来啦！",
+                        }),
+                    },
+                  ].map((b) => (
+                    <button
+                      key={b.label}
+                      onClick={() => void b.fn().catch((e) => flash(String(e), "err"))}
+                      className={`cursor-pointer rounded-xl border px-3.5 py-1.5 font-medium transition ${
+                        b.label === "破壁钻进手机"
+                          ? "border-amber-300/50 bg-gradient-to-r from-rose-500/30 to-amber-400/20 text-amber-50 hover:from-rose-500/45 hover:to-amber-400/30"
+                          : "border-white/12 bg-white/[0.05] text-rose-100 hover:border-rose-400/45 hover:bg-rose-500/18"
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
               </section>
 
               <section className="space-y-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">

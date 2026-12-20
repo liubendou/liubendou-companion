@@ -1,4 +1,4 @@
-const CACHE_NAME = "lbd-pager-shell-v3";
+const CACHE_NAME = "lbd-pager-shell-v4";
 const SHELL_ASSETS = ["./", "./index.html", "./crypto.js", "./manifest.json"];
 
 self.addEventListener("install", (e) => {

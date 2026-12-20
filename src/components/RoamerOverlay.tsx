@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { RoamerFrame } from "../lib/v7Types";
+import type { PortalTransitionPayload, SpatialAudioPayload } from "../lib/v14Types";
 import { useTauriEvents } from "../lib/useTauriEvents";
+import { PetSoundEngine } from "../pet/soundFx";
+import { updateSpatialAudioState } from "../pet/spatialAudio";
 
 export type RoamerExtendedState =
   | RoamerFrame["state"]
@@ -58,16 +61,43 @@ export const RoamerOverlay: React.FC = () => {
   const [paws, setPaws] = useState<PawPrint[]>([]);
   const [docHidden, setDocHidden] = useState(false);
   const [beatPulseSeq, setBeatPulseSeq] = useState(0);
+  const [portal, setPortal] = useState<PortalTransitionPayload | null>(null);
   const lastPawRef = useRef<number>(0);
   const downTimeRef = useRef<number>(0);
+  const portalTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const onVis = () => setDocHidden(document.hidden);
     document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      if (portalTimerRef.current) window.clearTimeout(portalTimerRef.current);
+    };
   }, []);
 
   useTauriEvents({
+    "pet-spatial-audio": (ev) => {
+      const p = ev.payload as SpatialAudioPayload | undefined;
+      if (p) updateSpatialAudioState(p);
+    },
+    "portal-transition": (ev) => {
+      const p = ev.payload as PortalTransitionPayload | undefined;
+      if (!p) return;
+      if (portalTimerRef.current) {
+        window.clearTimeout(portalTimerRef.current);
+        portalTimerRef.current = null;
+      }
+      setPortal(p);
+      if (p.phase === "depart") {
+        PetSoundEngine.shared().playPortalPop(p.edge, false);
+      } else if (p.phase === "arrived") {
+        PetSoundEngine.shared().playPortalPop(p.edge, true);
+        portalTimerRef.current = window.setTimeout(() => setPortal(null), 900);
+      } else if (p.phase === "timeout_bonk") {
+        PetSoundEngine.shared().playPortalBonk(p.edge);
+        portalTimerRef.current = window.setTimeout(() => setPortal(null), 1750);
+      }
+    },
     "roamer-frame": (ev) => {
       const f = ev.payload as RoamerFrameV12;
       setFrame(f);
@@ -181,8 +211,88 @@ export const RoamerOverlay: React.FC = () => {
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCircumference * (1 - hideProgress);
 
+  const portalPhase = portal?.phase ?? null;
+  const portalEdge = portal?.edge ?? "right";
+  const portalDir = portalEdge === "right" ? 1 : -1;
+  const portalSqueeze = Math.max(0, Math.min(1, portal?.squeeze ?? 0));
+  const isPortalSqueeze = portalPhase === "squeeze";
+  const isPortalDepart = portalPhase === "depart";
+  const isPortalInPhone = portalPhase === "in_phone";
+  const isPortalBonk = portalPhase === "timeout_bonk";
+  const isPortalReturning = portalPhase === "returning";
+  const isPortalArrived = portalPhase === "arrived";
+
+  const portalShiftX = isPortalSqueeze
+    ? portalDir * (12 + portalSqueeze * 42)
+    : isPortalDepart || isPortalInPhone
+      ? portalDir * 124
+      : isPortalReturning
+        ? portalDir * 72
+        : 0;
+  const portalScaleX = isPortalSqueeze
+    ? 1 - portalSqueeze * 0.56
+    : isPortalDepart
+      ? 0.28
+      : isPortalBonk
+        ? 0.84
+        : 1;
+  const portalScaleY = isPortalSqueeze
+    ? 1 + portalSqueeze * 0.34
+    : isPortalDepart
+      ? 1.32
+      : isPortalBonk
+        ? 1.16
+        : 1;
+  const portalSkewY = isPortalSqueeze ? portalDir * portalSqueeze * -14 : 0;
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-transparent select-none">
+      {/* v0.14.0 穿屏玻璃裂隙边缘光晕 */}
+      <AnimatePresence>
+        {portal && (
+          <motion.div
+            key={`rift-${portal.portal_id}-${portalEdge}`}
+            initial={{ opacity: 0, scaleY: 0.2 }}
+            animate={{
+              opacity: isPortalArrived ? 0.2 : isPortalInPhone ? 0.72 : 0.96,
+              scaleY: isPortalBonk ? 1.15 : 1,
+            }}
+            exit={{ opacity: 0, scaleY: 0.15 }}
+            transition={{ duration: 0.24 }}
+            style={{
+              [portalEdge]: 0,
+              top: "14%",
+              bottom: "10%",
+              width: 18,
+              background:
+                portalEdge === "right"
+                  ? "linear-gradient(270deg, rgba(251,113,133,0.95), rgba(251,191,36,0.45) 45%, transparent)"
+                  : "linear-gradient(90deg, rgba(251,113,133,0.95), rgba(251,191,36,0.45) 45%, transparent)",
+            }}
+            className="pointer-events-none absolute z-30 rounded-full blur-[2px]"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 钻进手机后的边缘小信标 */}
+      <AnimatePresence>
+        {isPortalInPhone && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.8 }}
+            style={{
+              [portalEdge]: 12,
+              top: 112,
+            }}
+            className="pointer-events-none absolute z-30 flex items-center gap-1.5 rounded-full border border-rose-300/60 bg-[#1c0c1f]/90 px-2.5 py-1 text-[10px] font-medium text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.5)] backdrop-blur-md"
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+            已钻进手机
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* 巡逻发光肉垫脚印（窗口内淡出） */}
       <AnimatePresence>
         {paws.map((p) => (
@@ -284,29 +394,43 @@ export const RoamerOverlay: React.FC = () => {
         onDoubleClick={() => void handleDoubleClick()}
         onContextMenu={(e) => void handleContextMenu(e)}
         animate={
-          isHideRevealed
-            ? { scale: [0.88, 1.18, 1], y: [8, -16, 0] }
-            : isLedgeHang && !docHidden
-              ? { y: [0, 3, -1, 2, 0] }
-              : undefined
+          isPortalBonk
+            ? { x: [0, -portalDir * 30, -portalDir * 10, -portalDir * 18, 0], rotate: [0, -portalDir * 16, portalDir * 8, -portalDir * 6, 0] }
+            : isPortalArrived
+              ? { scale: [0.72, 1.18, 1], x: [portalDir * 38, -portalDir * 10, 0] }
+              : isHideRevealed
+                ? { scale: [0.88, 1.18, 1], y: [8, -16, 0] }
+                : isLedgeHang && !docHidden
+                  ? { y: [0, 3, -1, 2, 0] }
+                  : undefined
         }
         transition={
-          isHideRevealed
-            ? { type: "spring", stiffness: 520, damping: 18 }
-            : isLedgeHang
-              ? { duration: 0.32, repeat: Infinity, ease: "easeInOut" }
-              : undefined
+          isPortalBonk
+            ? { duration: 0.56, ease: "easeOut" }
+            : isPortalArrived
+              ? { type: "spring", stiffness: 460, damping: 16 }
+              : isHideRevealed
+                ? { type: "spring", stiffness: 520, damping: 18 }
+                : isLedgeHang
+                  ? { duration: 0.32, repeat: Infinity, ease: "easeInOut" }
+                  : undefined
         }
         style={{
           left: 160 - 52,
           top: isLedgeHang ? 88 : 188 - 102,
           width: 104,
           height: 104,
+          opacity: isPortalInPhone ? 0 : isPortalDepart ? 0.16 : 1,
           transformOrigin: frame.state === "dragged" || isLedgeHang ? "50% 18%" : "50% 96%",
-          transform: `translate(${gazeShiftX.toFixed(1)}px, ${gazeShiftY.toFixed(1)}px) rotate(${(
+          transform: `translate(${(gazeShiftX + portalShiftX).toFixed(1)}px, ${gazeShiftY.toFixed(1)}px) skewY(${portalSkewY.toFixed(1)}deg) rotate(${(
             frame.swing_deg + (frame.state === "dragged" || isLedgeHang ? 0 : headTilt * 0.45)
-          ).toFixed(1)}deg) scale(${(frame.facing * frame.squash_x).toFixed(3)}, ${frame.squash_y.toFixed(3)})`,
-          transition: frame.state === "dragged" ? "transform 40ms linear" : "transform 90ms ease-out",
+          ).toFixed(1)}deg) scale(${(frame.facing * frame.squash_x * portalScaleX).toFixed(3)}, ${(frame.squash_y * portalScaleY).toFixed(3)})`,
+          transition:
+            isPortalSqueeze || isPortalDepart || isPortalReturning
+              ? "transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out"
+              : frame.state === "dragged"
+                ? "transform 40ms linear"
+                : "transform 90ms ease-out",
         }}
         className="absolute z-10 cursor-grab active:cursor-grabbing"
         title="点击摸头/挽留 · 右键丢毛线球 · 按住拎后颈 · 双击回主窗"
@@ -370,6 +494,26 @@ export const RoamerOverlay: React.FC = () => {
               <span className="h-2.5 w-4 rounded-full bg-rose-500/75 blur-[2px]" />
             </div>
             <span className="-mt-1 text-[18px] leading-none">🙈</span>
+          </div>
+        )}
+
+        {/* v0.14.0 穿屏超时撞玻璃：捂鼻子星星眼动画 */}
+        {isPortalBonk && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-start pt-1"
+          >
+            <motion.div
+              animate={{ rotate: 360 }}
+              transition={{ duration: 1.4, repeat: Infinity, ease: "linear" }}
+              className="flex gap-5 text-[14px] text-amber-200 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+            >
+              <span>✦</span>
+              <span>✧</span>
+            </motion.div>
+            <div className="mt-5 rounded-full border border-rose-300/65 bg-rose-950/90 px-2 py-0.5 text-[10px] font-semibold text-rose-100 shadow-lg">
+              呜…撞玻璃了
+            </div>
           </div>
         )}
 

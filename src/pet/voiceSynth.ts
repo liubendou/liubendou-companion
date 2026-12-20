@@ -6,6 +6,7 @@
  * - 切后台 (document.hidden) 或关闭开关时静默跳过
  */
 import { PetSoundEngine } from "./soundFx";
+import { resolveEffectivePan } from "./spatialAudio";
 
 const VOICE_SYNTH_STORAGE_KEY = "lbd_voice_synth_enabled";
 
@@ -128,7 +129,8 @@ export class StreamingVoiceCursor {
     }
 
     if (candidateChar) {
-      PetSoundEngine.shared().playSyllableVoice(candidateChar, mood, bpm, candidateIsOs, pan);
+      const effectivePan = resolveEffectivePan(pan);
+      PetSoundEngine.shared().playSyllableVoice(candidateChar, mood, bpm, candidateIsOs, effectivePan);
     }
   }
 }

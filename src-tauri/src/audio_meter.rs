@@ -6,11 +6,12 @@
 
 #[cfg(target_os = "windows")]
 use std::collections::VecDeque;
+#[cfg(not(target_os = "windows"))]
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "windows")]
 use chrono::{Local, Timelike};
 use serde::Serialize;
 #[cfg(target_os = "windows")]
@@ -22,23 +23,24 @@ const SAMPLE_INTERVAL_MS: u64 = 65;
 const IDLE_SLEEP_MS: u64 = 700;
 #[cfg(target_os = "windows")]
 const EMIT_MIN_INTERVAL_MS: u64 = 84; // <= ~11.9 Hz (< 12 Hz)
-#[cfg(target_os = "windows")]
 const SHORT_WINDOW_SAMPLES: usize = 2; // ~130 ms
-#[cfg(target_os = "windows")]
 const LONG_WINDOW_SAMPLES: usize = 25; // ~1.625 s
-#[cfg(target_os = "windows")]
 const BEAT_COOLDOWN_MS: u64 = 220;
-#[cfg(target_os = "windows")]
 const SILENCE_COOLDOWN_SECS: u64 = 90;
-#[cfg(target_os = "windows")]
 const LATE_NIGHT_COOLDOWN_SECS: u64 = 600;
+const STARTLE_SILENCE_SECS: u64 = 20;
+const STARTLE_QUIET_THRESHOLD: f32 = 0.015;
+const STARTLE_SPIKE_THRESHOLD: f32 = 0.55;
+const STARTLE_COOLDOWN_SECS: u64 = 30;
+#[cfg(target_os = "windows")]
+const RIPPLE_COOLDOWN_SECS: u64 = 8;
 const RECENT_EVENT_TTL_SECS: u64 = 3;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AudioMeterPulse {
     pub peak: f32,
     pub beat: bool,
-    pub event: String,  // "none" | "beat_drop" | "sudden_silence" | "late_night_spike"
+    pub event: String,  // "none" | "beat_drop" | "sudden_silence" | "late_night_spike" | "sudden_startle"
     pub source: String, // "wasapi" | "fallback"
 }
 
@@ -108,7 +110,7 @@ impl AudioMeterState {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[allow(dead_code)]
 struct PulseDetector {
     short_win: VecDeque<f32>,
     long_win: VecDeque<f32>,
@@ -120,9 +122,12 @@ struct PulseDetector {
     last_silence_event: Option<Instant>,
     spike_since: Option<Instant>,
     last_spike_event: Option<Instant>,
+    // v0.14.0：静音持续 >=20s 后突发高音量尖峰惊吓检测
+    quiet_since: Option<Instant>,
+    last_startle_event: Option<Instant>,
 }
 
-#[cfg(target_os = "windows")]
+#[allow(dead_code)]
 impl PulseDetector {
     fn new() -> Self {
         Self {
@@ -136,6 +141,8 @@ impl PulseDetector {
             last_silence_event: None,
             spike_since: None,
             last_spike_event: None,
+            quiet_since: None,
+            last_startle_event: None,
         }
     }
 
@@ -147,6 +154,7 @@ impl PulseDetector {
         self.last_loud_at = None;
         self.silence_since = None;
         self.spike_since = None;
+        self.quiet_since = None;
     }
 
     fn push(&mut self, raw_peak: f32, now: Instant) -> (bool, &'static str) {
@@ -169,6 +177,30 @@ impl PulseDetector {
         let short_avg =
             self.short_win.iter().sum::<f32>() / (self.short_win.len().max(1) as f32);
         let long_avg = self.long_win.iter().sum::<f32>() / (self.long_win.len().max(1) as f32);
+
+        // 0) sudden_startle：静音持续 >=20s 后突发高音量尖峰（>=0.55，30s 冷却）
+        let mut sudden_startle = false;
+        if peak < STARTLE_QUIET_THRESHOLD {
+            self.quiet_since.get_or_insert(now);
+        } else {
+            if let Some(q_start) = self.quiet_since {
+                let quiet_dur = now.duration_since(q_start);
+                let cd_ok = self
+                    .last_startle_event
+                    .map(|t| now.duration_since(t) >= Duration::from_secs(STARTLE_COOLDOWN_SECS))
+                    .unwrap_or(true);
+                if quiet_dur >= Duration::from_secs(STARTLE_SILENCE_SECS)
+                    && peak >= STARTLE_SPIKE_THRESHOLD
+                    && cd_ok
+                {
+                    sudden_startle = true;
+                    self.last_startle_event = Some(now);
+                }
+            }
+            if peak >= STARTLE_QUIET_THRESHOLD * 1.8 || sudden_startle {
+                self.quiet_since = None;
+            }
+        }
 
         // 1) beat_drop：短窗(130ms) / 长窗(1.6s) 能量比 + 220ms 冷却
         let beat_ready = self
@@ -238,7 +270,9 @@ impl PulseDetector {
             self.spike_since = None;
         }
 
-        let event = if late_night_spike {
+        let event = if sudden_startle {
+            "sudden_startle"
+        } else if late_night_spike {
             "late_night_spike"
         } else if sudden_silence {
             "sudden_silence"
@@ -470,6 +504,7 @@ pub fn spawn_audio_meter_thread(app: AppHandle) {
             let mut cached_fullscreen = false;
             let mut reconnect_backoff_ms: u64 = 1200;
             let mut next_reconnect_at = Instant::now();
+            let mut last_ripple_at: Option<Instant> = None;
 
             loop {
                 let Some(meter) = app.try_state::<AudioMeterState>() else {
@@ -479,7 +514,7 @@ pub fn spawn_audio_meter_thread(app: AppHandle) {
 
                 tick_count = tick_count.wrapping_add(1);
                 if tick_count % 12 == 1 {
-                    cached_fullscreen = crate::window_watch::is_fullscreen_app_active();
+                    cached_fullscreen = crate::screen_coords::is_fullscreen_or_busy();
                 }
 
                 let should_sleep = !meter.is_enabled()
@@ -507,7 +542,7 @@ pub fn spawn_audio_meter_thread(app: AppHandle) {
                         let _ = app.emit("audio-meter-pulse", &pulse);
                     }
                     std::thread::sleep(Duration::from_millis(IDLE_SLEEP_MS));
-                    cached_fullscreen = crate::window_watch::is_fullscreen_app_active();
+                    cached_fullscreen = crate::screen_coords::is_fullscreen_or_busy();
                     continue;
                 }
 
@@ -540,6 +575,28 @@ pub fn spawn_audio_meter_thread(app: AppHandle) {
                         let (beat, event) = detector.push(peak, now);
                         if event != "none" {
                             meter.store_event(event);
+                            // v0.14.0：beat_drop 或 sudden_startle 触发纯 Win32 玻璃同心涟漪（8s 冷却，绝不在锁内触发）
+                            if matches!(event, "beat_drop" | "sudden_startle") {
+                                let cd_ok = last_ripple_at
+                                    .map(|t| now.duration_since(t) >= Duration::from_secs(RIPPLE_COOLDOWN_SECS))
+                                    .unwrap_or(true);
+                                if cd_ok
+                                    && !crate::desktop::is_boss_hidden()
+                                    && !cached_fullscreen
+                                {
+                                    if let Some(st) = app.try_state::<crate::AppState>() {
+                                        let ripple_on = st
+                                            .v14_fx_config
+                                            .lock()
+                                            .map(|c| c.beat_ripple_enabled)
+                                            .unwrap_or(false);
+                                        if ripple_on {
+                                            last_ripple_at = Some(now);
+                                            let _ = st.layered_fx.trigger_beat_glass_ripple(&app, 1800);
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         let is_silent = peak < 0.008 && event == "none" && !pending_beat && pending_event.is_none();
@@ -565,6 +622,8 @@ pub fn spawn_audio_meter_thread(app: AppHandle) {
                             }
                             if event != "none" {
                                 pending_event = Some(match (pending_event, event) {
+                                    (Some("sudden_startle"), _) => "sudden_startle",
+                                    (_, "sudden_startle") => "sudden_startle",
                                     (Some("late_night_spike"), _) => "late_night_spike",
                                     (_, "late_night_spike") => "late_night_spike",
                                     (Some("sudden_silence"), _) => "sudden_silence",
@@ -607,4 +666,42 @@ pub fn spawn_audio_meter_thread(app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sudden_startle_after_20s_silence() {
+        let mut det = PulseDetector::new();
+        let t0 = Instant::now();
+        // 静音 10s 后突然大声：不应触发 sudden_startle
+        let (_, ev_early_q) = det.push(0.004, t0);
+        assert_eq!(ev_early_q, "none");
+        let (_, ev_early_spike) = det.push(0.75, t0 + Duration::from_secs(10));
+        assert_ne!(ev_early_spike, "sudden_startle");
+
+        // 静音满 21s 后突然尖峰 >= 0.55：应触发 sudden_startle
+        let (_, _) = det.push(0.005, t0 + Duration::from_secs(20));
+        let (_, ev_startle) = det.push(0.72, t0 + Duration::from_secs(41));
+        assert_eq!(ev_startle, "sudden_startle");
+
+        // 冷却期内不应重复触发
+        let (_, _) = det.push(0.003, t0 + Duration::from_secs(42));
+        let (_, ev_cd) = det.push(0.80, t0 + Duration::from_secs(63));
+        assert_ne!(ev_cd, "sudden_startle");
+    }
+
+    #[test]
+    fn test_beat_drop_detection() {
+        let mut det = PulseDetector::new();
+        let t0 = Instant::now();
+        for i in 0..10 {
+            det.push(0.06, t0 + Duration::from_millis(i * 65));
+        }
+        let (beat, ev) = det.push(0.45, t0 + Duration::from_millis(12 * 65));
+        assert!(beat);
+        assert_eq!(ev, "beat_drop");
+    }
 }

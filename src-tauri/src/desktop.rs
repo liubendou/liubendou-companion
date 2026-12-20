@@ -235,9 +235,17 @@ impl MemoryStore {
 
 // --- 顶部灵动岛（按需创建，关闭即销毁） ---
 
-fn place_island_window(app: &AppHandle, win: &tauri::WebviewWindow, expanded: bool) {
-    let scale = primary_scale(app);
-    let (wa_l, wa_t, wa_r, _wa_b) = window_watch::get_work_area();
+fn active_monitor_for_cursor_or_primary() -> crate::screen_coords::MonitorRect {
+    if let Some((cx, cy)) = window_watch::get_cursor_pos() {
+        return crate::screen_coords::monitor_for_point(cx, cy);
+    }
+    crate::screen_coords::get_virtual_bounds().primary().clone()
+}
+
+fn place_island_window(_app: &AppHandle, win: &tauri::WebviewWindow, expanded: bool) {
+    let mon = active_monitor_for_cursor_or_primary();
+    let scale = mon.safe_scale();
+    let (wa_l, wa_t, wa_r, _wa_b) = mon.work_area_tuple();
     let w_log = if expanded { 356.0 } else { 192.0 };
     let h_log = if expanded { 78.0 } else { 40.0 };
     let center_x_log = ((wa_l + wa_r) as f64 / 2.0) / scale;
@@ -277,8 +285,9 @@ pub fn apply_dynamic_island(app: &AppHandle, enabled: bool) -> Result<bool, Stri
         return Ok(true);
     }
 
-    let scale = primary_scale(app);
-    let (wa_l, wa_t, wa_r, _wa_b) = window_watch::get_work_area();
+    let mon = active_monitor_for_cursor_or_primary();
+    let scale = mon.safe_scale();
+    let (wa_l, wa_t, wa_r, _wa_b) = mon.work_area_tuple();
     let w_log = 192.0;
     let h_log = 40.0;
     let x = (((wa_l + wa_r) as f64 / 2.0) / scale - w_log / 2.0).max(wa_l as f64 / scale);
@@ -364,9 +373,10 @@ pub fn notify_background_event(app: &AppHandle, _icon: &str, title: &str, body: 
 
 // --- 恶作剧 / 通知浮窗（按需创建，关闭即销毁） ---
 
-fn prank_geometry(app: &AppHandle, kind: &str) -> (f64, f64, f64, f64, bool, u64) {
-    let scale = primary_scale(app);
-    let (wa_l, wa_t, wa_r, wa_b) = window_watch::get_work_area();
+fn prank_geometry(_app: &AppHandle, kind: &str) -> (f64, f64, f64, f64, bool, u64) {
+    let mon = active_monitor_for_cursor_or_primary();
+    let scale = mon.safe_scale();
+    let (wa_l, wa_t, wa_r, wa_b) = mon.work_area_tuple();
     let l = wa_l as f64 / scale;
     let t = wa_t as f64 / scale;
     let r = wa_r as f64 / scale;
@@ -445,6 +455,38 @@ pub fn show_prank_window(
     if is_boss_hidden() {
         return Err("老板键已开启".to_string());
     }
+
+    // v0.14.0：Windows 环境下 fog_wipe 优先路由至纯 Win32 layered_fx 雾面哈气层（零 WebView2）
+    #[cfg(target_os = "windows")]
+    if kind == "fog_wipe" {
+        let use_win32_fog = app
+            .try_state::<AppState>()
+            .and_then(|s| s.v14_fx_config.lock().ok().map(|c| c.breath_fog_win32))
+            .unwrap_or(true);
+        if use_win32_fog {
+            if let Some(st) = app.try_state::<AppState>() {
+                if st
+                    .layered_fx
+                    .trigger_breath_fog(app, Some(body.to_string()), 12_000)
+                    .is_ok()
+                {
+                    let seq = PRANK_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+                    let payload = PrankPayload {
+                        seq,
+                        kind: kind.to_string(),
+                        title: title.to_string(),
+                        body: body.to_string(),
+                        mood: mood.to_string(),
+                        auto_close_ms: 12_000,
+                    };
+                    let mut r = rt().lock().unwrap();
+                    r.pending_prank = Some(payload.clone());
+                    return Ok(payload);
+                }
+            }
+        }
+    }
+
     let (x, y, w, h, should_focus, auto_close_ms) = prank_geometry(app, kind);
     let seq = PRANK_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let payload = PrankPayload {
@@ -799,9 +841,11 @@ pub fn snap_main_window(app: &AppHandle) {
     let Ok(size) = win.outer_size() else {
         return;
     };
-    let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
+    let cx = pos.x + size.width as i32 / 2;
+    let cy = pos.y + size.height as i32 / 2;
+    let (wa_l, wa_t, wa_r, wa_b, mon_scale) = crate::screen_coords::work_area_for_point(cx, cy);
+    let scale = win.scale_factor().unwrap_or(mon_scale).max(1.0);
     let thresh = (14.0 * scale).round() as i32;
-    let (wa_l, wa_t, wa_r, wa_b) = window_watch::get_work_area();
 
     let mut nx = pos.x;
     let mut ny = pos.y;

@@ -4,6 +4,15 @@
  * - 支持 StereoPannerNode 双耳空间方位声场（例如右侧边缘探头在右耳轻响）
  * - 支持 <os> 内心独白专属「贴耳低通呼吸 + 实时 BPM 双搏心跳」双耳混响通道
  */
+import type { PortalEdge } from "../lib/v14Types";
+import {
+  computePortalEdgePan,
+  computeSpatialFilterFreq,
+  getEffectiveOcclusionRatio,
+  onSpatialAudioChange,
+  resolveEffectivePan,
+} from "./spatialAudio";
+
 const MUTE_STORAGE_KEY = "lbd_sound_muted";
 
 export class PetSoundEngine {
@@ -11,6 +20,8 @@ export class PetSoundEngine {
 
   private ctx: AudioContext | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private spatialFilter: BiquadFilterNode | null = null;
+  private unsubSpatial: (() => void) | null = null;
   private _muted = false;
   private lastCollarBellMs = 0;
   private lastGlassWipeMs = 0;
@@ -60,22 +71,56 @@ export class PetSoundEngine {
       if (!AC) return null;
       this.ctx = new AC();
       this.noiseBuf = null;
+      this.spatialFilter = null;
     }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume().catch(() => {});
     }
+    this.ensureSpatialFilter(this.ctx);
     return this.ctx;
   }
 
-  private connectPanned(ctx: AudioContext, source: AudioNode, pan = 0): void {
-    const clamped = Math.max(-0.92, Math.min(0.92, pan));
+  private ensureSpatialFilter(ctx: AudioContext): BiquadFilterNode {
+    if (!this.spatialFilter) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.Q.setValueAtTime(0.707, ctx.currentTime);
+      filter.frequency.setValueAtTime(
+        computeSpatialFilterFreq(getEffectiveOcclusionRatio()),
+        ctx.currentTime
+      );
+      filter.connect(ctx.destination);
+      this.spatialFilter = filter;
+    }
+    if (!this.unsubSpatial) {
+      this.unsubSpatial = onSpatialAudioChange(() => {
+        this.syncSpatialFilter();
+      });
+    }
+    return this.spatialFilter;
+  }
+
+  /** 按当前遮挡度平滑调节共享低通滤镜（setTargetAtTime 60ms 过渡，杜绝爆音） */
+  private syncSpatialFilter(): void {
+    if (!this.ctx || !this.spatialFilter || this.ctx.state === "closed") return;
+    const targetFreq = computeSpatialFilterFreq(getEffectiveOcclusionRatio());
+    try {
+      this.spatialFilter.frequency.setTargetAtTime(targetFreq, this.ctx.currentTime, 0.06);
+    } catch {
+      // ignore invalid audio state
+    }
+  }
+
+  private connectPanned(ctx: AudioContext, source: AudioNode, pan?: number): void {
+    const dest = this.ensureSpatialFilter(ctx);
+    const clamped = resolveEffectivePan(pan);
     if (typeof ctx.createStereoPanner === "function" && Math.abs(clamped) > 0.01) {
       const panner = ctx.createStereoPanner();
       panner.pan.setValueAtTime(clamped, ctx.currentTime);
       source.connect(panner);
-      panner.connect(ctx.destination);
+      panner.connect(dest);
     } else {
-      source.connect(ctx.destination);
+      source.connect(dest);
     }
   }
 
@@ -100,8 +145,8 @@ export class PetSoundEngine {
     return buf;
   }
 
-  /** 摸头搓毛时的柔和暖心“啵哩”音效（支持空间声像 pan） */
-  playPetPurr(pan = 0): void {
+  /** 摸头搓毛时的柔和暖心“啵哩”音效（支持空间声像 pan，省略时自动跟随屏幕方位） */
+  playPetPurr(pan?: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -123,7 +168,7 @@ export class PetSoundEngine {
   }
 
   /** 捏脸/戳脸时的 Q 弹“啵”音 */
-  playSquishBoop(pan = 0): void {
+  playSquishBoop(pan?: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -145,7 +190,7 @@ export class PetSoundEngine {
   }
 
   /** 狂戳触发病娇红丝带抓光标时的低沉心跳 */
-  playYandereHeartbeat(pan = 0): void {
+  playYandereHeartbeat(pan?: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -264,7 +309,7 @@ export class PetSoundEngine {
   }
 
   /** 扔球落地弹跳“咚”音 */
-  playBallBounce(intensity = 1, pan = 0): void {
+  playBallBounce(intensity = 1, pan?: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -286,7 +331,7 @@ export class PetSoundEngine {
   }
 
   /** 接住网球 / 换头饰时的清脆铃铛叮当 */
-  playChimeHappy(pan = 0): void {
+  playChimeHappy(pan?: number): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -330,7 +375,7 @@ export class PetSoundEngine {
 
     osc.connect(lp);
     lp.connect(gain);
-    gain.connect(ctx.destination);
+    this.connectPanned(ctx, gain, 0);
     osc.start(now);
     osc.stop(now + 0.13);
 
@@ -347,13 +392,13 @@ export class PetSoundEngine {
     ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     noise.connect(bp);
     bp.connect(ng);
-    ng.connect(ctx.destination);
+    this.connectPanned(ctx, ng, 0);
     noise.start(now + 0.07);
     noise.stop(now + 0.125);
   }
 
   /** 项圈铜铃双泛音空间轻响（1320Hz + 2690Hz，140ms 指数衰减，180ms 冷却防连发） */
-  playCollarBell(intensity: number, pan = 0): void {
+  playCollarBell(intensity: number, pan?: number): void {
     const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
     if (perfNow - this.lastCollarBellMs < 180) return;
     const ctx = this.ensureContext();
@@ -382,7 +427,7 @@ export class PetSoundEngine {
   }
 
   /** 指尖擦过玻璃雾面的清脆粉噪摩擦声（bandpass 1400→2200Hz Q=2.8，75ms 节流防炸音） */
-  playGlassWipe(speed: number, pan = 0): void {
+  playGlassWipe(speed: number, pan?: number): void {
     const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
     if (perfNow - this.lastGlassWipeMs < 75) return;
     const ctx = this.ensureContext();
@@ -427,7 +472,7 @@ export class PetSoundEngine {
 
     noise.connect(lp);
     lp.connect(gain);
-    gain.connect(ctx.destination);
+    this.connectPanned(ctx, gain, 0);
     noise.start(now);
     noise.stop(now + 0.36);
   }
@@ -450,7 +495,7 @@ export class PetSoundEngine {
     ng.gain.exponentialRampToValueAtTime(0.001, now + 0.012);
     noise.connect(bp);
     bp.connect(ng);
-    ng.connect(ctx.destination);
+    this.connectPanned(ctx, ng, 0);
     noise.start(now);
     noise.stop(now + 0.018);
 
@@ -463,7 +508,7 @@ export class PetSoundEngine {
     og.gain.linearRampToValueAtTime(0.11, now + 0.004);
     og.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
     osc.connect(og);
-    og.connect(ctx.destination);
+    this.connectPanned(ctx, og, 0);
     osc.start(now);
     osc.stop(now + 0.065);
   }
@@ -489,9 +534,175 @@ export class PetSoundEngine {
 
     noise.connect(bp);
     bp.connect(gain);
-    gain.connect(ctx.destination);
+    this.connectPanned(ctx, gain, 0);
     noise.start(now);
     noise.stop(now + 0.29);
+  }
+
+  /** v0.14.0 穿屏弹性“啵/咻”音效（钻进/飞出玻璃，声相锁定 ±0.92） */
+  playPortalPop(edge: PortalEdge, isReturn = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const pan = computePortalEdgePan(edge);
+
+    // 1. 主体弹性气泡/咻音
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isReturn ? "triangle" : "sine";
+    if (isReturn) {
+      osc.frequency.setValueAtTime(290, now);
+      osc.frequency.exponentialRampToValueAtTime(840, now + 0.09);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.16);
+      osc.frequency.exponentialRampToValueAtTime(720, now + 0.23);
+    } else {
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(1180, now + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(680, now + 0.19);
+    }
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(isReturn ? 0.095 : 0.085, now + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.25);
+
+    osc.connect(gain);
+    this.connectPanned(ctx, gain, pan);
+    osc.start(now);
+    osc.stop(now + 0.26);
+
+    // 2. 玻璃边缘气流“咻”尾韵
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.ensurePinkNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(isReturn ? 2100 : 1200, now);
+    bp.frequency.exponentialRampToValueAtTime(isReturn ? 950 : 2800, now + 0.16);
+    bp.Q.setValueAtTime(2.6, now);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0008, now);
+    ng.gain.linearRampToValueAtTime(0.045, now + 0.025);
+    ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.18);
+    noise.connect(bp);
+    bp.connect(ng);
+    this.connectPanned(ctx, ng, pan);
+    noise.start(now);
+    noise.stop(now + 0.19);
+
+    if (isReturn) {
+      // 归来时的清亮玻璃星芒泛音
+      const chime = ctx.createOscillator();
+      const cg = ctx.createGain();
+      chime.type = "sine";
+      chime.frequency.setValueAtTime(1174.66, now + 0.08);
+      chime.frequency.exponentialRampToValueAtTime(1567.98, now + 0.22);
+      cg.gain.setValueAtTime(0.0008, now + 0.08);
+      cg.gain.linearRampToValueAtTime(0.045, now + 0.1);
+      cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.29);
+      chime.connect(cg);
+      this.connectPanned(ctx, cg, pan);
+      chime.start(now + 0.08);
+      chime.stop(now + 0.3);
+    }
+  }
+
+  /** v0.14.0 穿屏超时撞玻璃弹回的憨憨“咚 + 小哼唧”音效 */
+  playPortalBonk(edge: PortalEdge): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const pan = computePortalEdgePan(edge);
+
+    // 1. 玻璃闷响“咚”
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = "triangle";
+    thud.frequency.setValueAtTime(175, now);
+    thud.frequency.exponentialRampToValueAtTime(56, now + 0.12);
+    tg.gain.setValueAtTime(0.001, now);
+    tg.gain.linearRampToValueAtTime(0.14, now + 0.008);
+    tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
+    thud.connect(tg);
+    this.connectPanned(ctx, tg, pan);
+    thud.start(now);
+    thud.stop(now + 0.17);
+
+    // 2. 捂鼻子委屈“呜~”小哼唧
+    const whimper = ctx.createOscillator();
+    const wg = ctx.createGain();
+    whimper.type = "sine";
+    whimper.frequency.setValueAtTime(430, now + 0.09);
+    whimper.frequency.exponentialRampToValueAtTime(320, now + 0.24);
+    whimper.frequency.exponentialRampToValueAtTime(260, now + 0.36);
+    wg.gain.setValueAtTime(0.0008, now + 0.09);
+    wg.gain.linearRampToValueAtTime(0.058, now + 0.13);
+    wg.gain.exponentialRampToValueAtTime(0.0008, now + 0.38);
+    whimper.connect(wg);
+    this.connectPanned(ctx, wg, pan);
+    whimper.start(now + 0.09);
+    whimper.stop(now + 0.4);
+  }
+
+  /** v0.14.0 哈气起雾轻嘶声（柔和粉噪气雾展开） */
+  playFogMist(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.ensurePinkNoiseBuffer(ctx);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1150, now);
+    bp.frequency.exponentialRampToValueAtTime(620, now + 0.55);
+    bp.Q.setValueAtTime(0.9, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(0.058, now + 0.11);
+    gain.gain.setValueAtTime(0.044, now + 0.28);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.58);
+
+    noise.connect(bp);
+    bp.connect(gain);
+    this.connectPanned(ctx, gain, 0);
+    noise.start(now);
+    noise.stop(now + 0.6);
+  }
+
+  /** v0.14.0 红线绷断清脆弹响 */
+  playElasticSnap(pan?: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(195, now + 0.085);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.145);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.095, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.17);
+    osc.connect(gain);
+    this.connectPanned(ctx, gain, pan);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.ensurePinkNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(2400, now);
+    bp.Q.setValueAtTime(3.2, now);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.06, now + 0.003);
+    ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.036);
+    noise.connect(bp);
+    bp.connect(ng);
+    this.connectPanned(ctx, ng, pan);
+    noise.start(now);
+    noise.stop(now + 0.042);
   }
 
   /**
@@ -500,7 +711,7 @@ export class PetSoundEngine {
    * - 字符码确定性映射基频 + BiquadFilter(bandpass) 模拟元音张合，按情绪调整语调斜率
    * - isOs=true 时切换低通耳畔私语包络
    */
-  playSyllableVoice(ch: string, mood: string, bpm = 82, isOs = false, pan = 0): void {
+  playSyllableVoice(ch: string, mood: string, bpm = 82, isOs = false, pan?: number): void {
     const perfNow = typeof performance !== "undefined" ? performance.now() : Date.now();
     if (perfNow - this.lastSyllableMs < 60) return;
     const ctx = this.ensureContext();
@@ -623,7 +834,8 @@ export class PetSoundEngine {
       lp.frequency.setValueAtTime(980, now);
       formant.connect(lp);
       lp.connect(gain);
-      this.connectPanned(ctx, gain, pan === 0 ? -0.22 : pan);
+      const osPan = pan === undefined ? resolveEffectivePan(undefined) : pan;
+      this.connectPanned(ctx, gain, osPan === 0 ? -0.22 : osPan);
     } else {
       formant.connect(gain);
       this.connectPanned(ctx, gain, pan);
@@ -652,6 +864,11 @@ export class PetSoundEngine {
       this.activeVoiceOsc = null;
       this.activeVoiceGain = null;
     }
+    if (this.unsubSpatial) {
+      this.unsubSpatial();
+      this.unsubSpatial = null;
+    }
+    this.spatialFilter = null;
     if (this.ctx && this.ctx.state !== "closed") {
       void this.ctx.close().catch(() => {});
     }

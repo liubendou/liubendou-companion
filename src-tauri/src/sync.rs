@@ -154,6 +154,8 @@ fn is_allowed_pager_cmd(cmd: &str) -> bool {
             | "check_in"
             | "calm_heartbeat"
             | "night_pact_25m"
+            | "portal_ack"
+            | "portal_return"
     )
 }
 
@@ -356,6 +358,75 @@ async fn push_pager_plain_from_pc(app: &AppHandle, plain: &PagerPlain) -> Result
         return Err(format!("中继返回 HTTP {}", resp.status()));
     }
     Ok(())
+}
+
+/// v0.14.0：通过现有 E2E ChaCha20-Poly1305 通道向手机传呼机发送破壁穿屏指令 `portal_jump`
+pub async fn send_portal_jump(
+    app: &AppHandle,
+    portal_id: &str,
+    edge: &str,
+    y_ratio: f32,
+    vx: f32,
+    vy: f32,
+    carried_note: Option<&str>,
+) -> Result<(), String> {
+    let norm_edge = if edge.trim().eq_ignore_ascii_case("left") {
+        "left"
+    } else {
+        "right"
+    };
+    let plain = PagerPlain {
+        role: "assistant".to_string(),
+        text: String::new(),
+        inner_os: String::new(),
+        mood: "happy".to_string(),
+        ts: Local::now().format("%H:%M").to_string(),
+        kind: "portal_jump".to_string(),
+        payload: Some(serde_json::json!({
+            "portal_id": portal_id,
+            "edge": norm_edge,
+            "y_ratio": y_ratio.clamp(0.12, 0.88),
+            "vx": vx,
+            "vy": vy,
+            "carried_note": carried_note.map(|s| s.chars().take(48).collect::<String>()),
+            "ts_ms": Utc::now().timestamp_millis(),
+        })),
+    };
+    push_pager_plain_from_pc(app, &plain).await
+}
+
+fn handle_incoming_portal_ack(app: &AppHandle, payload: Option<&serde_json::Value>) {
+    let portal_id = payload
+        .and_then(|v| v.get("portal_id"))
+        .and_then(|v| v.as_str());
+    let st = app.state::<AppState>();
+    st.roamer.on_portal_ack(app, portal_id);
+}
+
+fn handle_incoming_portal_return(app: &AppHandle, payload: Option<&serde_json::Value>) {
+    let edge = payload
+        .and_then(|v| v.get("edge"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("right");
+    let y_ratio = payload
+        .and_then(|v| v.get("y_ratio"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.72) as f32;
+    let vx = payload
+        .and_then(|v| v.get("vx"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(260.0) as f32;
+    let vy = payload
+        .and_then(|v| v.get("vy"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(-200.0) as f32;
+    let reply_note = payload
+        .and_then(|v| v.get("reply_note"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let st = app.state::<AppState>();
+    st.roamer
+        .on_portal_return(app, edge, y_ratio, vx, vy, reply_note);
 }
 
 /// v0.13.0 P0-3：高心率远程求救推送（阈值 bpm >= 115，30min 冷却 + 单日上限 3 次，保护中继 LIMIT 200）
@@ -606,6 +677,12 @@ pub fn spawn_relay_poll_loop(app: AppHandle) {
                                     continue;
                                 };
                                 match plain.kind.trim() {
+                                    "portal_ack" => {
+                                        handle_incoming_portal_ack(&app, plain.payload.as_ref());
+                                    }
+                                    "portal_return" => {
+                                        handle_incoming_portal_return(&app, plain.payload.as_ref());
+                                    }
                                     "cmd" => {
                                         handle_incoming_pager_cmd(&app, &plain).await;
                                     }
@@ -711,6 +788,16 @@ async fn handle_incoming_pager_cmd(app: &AppHandle, plain: &PagerPlain) {
         .trim()
         .to_string();
     if !is_allowed_pager_cmd(&cmd) {
+        return;
+    }
+
+    // 破壁穿屏 ACK / Return 免除 10s 通用指令冷却，保证 <1200ms 实时接力
+    if cmd == "portal_ack" {
+        handle_incoming_portal_ack(app, plain.payload.as_ref());
+        return;
+    }
+    if cmd == "portal_return" {
+        handle_incoming_portal_return(app, plain.payload.as_ref());
         return;
     }
 
@@ -904,4 +991,18 @@ async fn handle_incoming_pager_message(app: &AppHandle, user_text: &str) {
         }),
     );
     let _ = app.emit("room-updated", ());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_portal_commands_in_pager_whitelist() {
+        assert!(is_allowed_pager_cmd("portal_ack"));
+        assert!(is_allowed_pager_cmd("portal_return"));
+        assert!(is_allowed_pager_cmd("knock_glass"));
+        assert!(!is_allowed_pager_cmd("rm_rf"));
+        assert!(!is_allowed_pager_cmd("portal_unknown"));
+    }
 }
