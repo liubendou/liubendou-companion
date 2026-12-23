@@ -1,0 +1,27 @@
+# Chubby rounded 5-point star companion nightlight (--scene: star_shell + glow_core)
+# Origin at center (0, 0, 0), diameter ~68 mm
+units("mm")
+smooth(72)
+
+def star_ray(a) = (
+    revolve([
+        (0.0, 0.0),
+        (13.0, 3.0),
+        (14.5, 11.0),
+        (11.0, 21.0),
+        (6.2, 29.0),
+        (0.0, 32.5),
+    ], segs=14)
+    | scale(1.0, 0.56, 1.0)
+    | rot(0, a, 0)
+)
+
+star_shell = sphere(17.5, segs=16, rings=12)
+  | scale(1.0, 0.62, 1.0)
+  | add([star_ray(i * 72) for i in range(5)])
+  | remesh(voxel_size=2.8)
+  | mat("star_cream_shell", color=(1.0, 0.95, 0.78), metallic=0.0, roughness=0.32, alpha=0.86, transmission=0.35, ior=1.42)
+
+glow_core = sphere(11.5, segs=16, rings=12)
+  | scale(1.0, 0.65, 1.0)
+  | mat("star_glow_core", color=(1.0, 0.88, 0.50), metallic=0.0, roughness=0.20, emissive=(1.0, 0.82, 0.38), emissive_strength=2.2)

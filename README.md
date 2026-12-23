@@ -94,6 +94,19 @@ Or connect the optional zero-dependency **MCP** helper server:
 - **Dark Attic Room, Star Map, Dreams & Time Capsules (`HisRoomView.tsx`, `dream.rs`, `memory_v7.rs`, `StarMapModal.tsx`, `DreamsAndCapsulesModals.tsx`)**: Interactive attic room (**64.3 KB** WebP) with vinyl hotspot, relationship star map, sleep-time subconscious dreams, and scheduled time capsules.
 - **Opt-In ChaCha20-Poly1305 E2E Mobile Pager & Verified Updater (`crypto.rs`, `sync.rs`, `updater.rs`, `server/`, `public-web/pager/`)**: Pure-Rust + WebCrypto RFC 8439 AEAD + PBKDF2-SHA256 mobile PWA pager with zero-dependency self-hostable Python relay (`LIUBENDOU_RELAY_URL`) and opt-in SHA-256 verified update checker (`LIUBENDOU_UPDATE_URL`).
 - **6-Mood Maltese Pet, Magic Drag-and-Drop & Password-Free NSIS Installer (`src/pet/*`, `installer/*`)**: 60 fps spring squash-and-stretch Maltese sprite (**252.2 KB** WebP), 6 accessories, pluggable `PetRenderer` interface, magic drop (images → Polaroid framing, text → reading, audio → Music Stage), milestone cinema (`1k`/`10k`/`100k`), and password-free NSIS installer + native Win32 resumable GGUF downloader.
+- **Sculta Zero-Copyright Chibi Blind-Box 3D Maltese & Soft Cinematic Rendering (`src/pet/three/*`, `public/pets/3d/presets/*`, `scripts/sculta_bridge.py`, `src-tauri/src/sculta_assets.rs`)**:
+  - **12 watertight `.glb` presets (~1.06 MB total)** authored in `scripts/sculta_models/*.sculta` and compiled with **Sculta 0.4.7** (`--strict --scene`, `units("mm")` → glTF Y-up meters), indexed in [`public/pets/3d/presets/manifest.json`](./public/pets/3d/presets/manifest.json): `maltese_blindbox.glb` (20 animated nodes, 23,488 tris), `pedestal_macaron.glb`, `companion_star.glb`, `companion_cloud.glb`, 5 accessories (`daisy`, `strawberry`, `sunglasses`, `demon_horns`, `crown`), and 3 collar pendants (`brass_bell`, `ribbon_lock`, `crescent_tag`).
+  - **Lazy-loaded Three.js + `postprocessing` kernel** (`three@0.187.0`, `postprocessing@6.39.6`), routed to a separate async `vendor-3d` chunk via Vite `manualChunks` so it is **not injected into initial `index.html` `<script>` or `modulepreload` tags**:
+    - Transparent-window premultiplied-alpha **AgX** tone-mapped mipmap-blur **Bloom** (`EffectComposer` `HalfFloatType`, `PremultiplyAlphaSafeEffect`, direct `AgXToneMapping` in Eco mode).
+    - Procedural 3-light studio softbox `PMREMGenerator` environment (dual catchlights), flocked-cream `MeshPhysicalMaterial` with peach backlight SSS wrap approximation & warm-cream Fresnel rim, micro-roughness texture, pseudo-jelly sunglasses lens (no `transmission`), HDR warm-yellow companion bulb, and soft peach blush cheeks (with radial blush fallback for procedural mesh).
+    - 6-mood sweet / dark-fairytale lighting & particle choreography (`tsundere`, `yandere`, `shy`, `pout`, `happy`, `sleepy`), BPM breathing, cursor head-tilt, damped spring ears/bow/tail, blink, click bounce, Polaroid capture (`captureFrameCanvas()`), and WASAPI audio beat pulse.
+    - **8 GB VRAM-friendly quality tiers**: `Eco` (55 MB budget / 20 fps / 0 fps unfocused / Bloom off), `Balanced` (120 MB / 30 fps / 10 fps unfocused / 1024px shadow), `Ultra` (210 MB / 60 fps / 15 fps unfocused / 2048px shadow), plus a 24 fps typing cap and fullscreen auto-pause (`get_fullscreen_busy`).
+    - Seamless **`3D` ↔ `2.5D`** toggle in the main shell and Studio workshop panel (`lbd_pet_render_mode` / `lbd_pet_3d_tier` / `lbd_pet_3d_companion` synced via `localStorage`), with automatic WebGL init/context-loss fallback to `2.5D`.
+  - **Sculta Bridge, GBNF Grammar & Hot-Reload**: Zero-dependency `scripts/sculta_bridge.py` (`--status`, `--validate-presets`, `--validate-glb`, `--build`), bundled `scripts/sculta_models/sculta_pipe.gbnf`, MCP tools (`lbd_sculta_status`, `lbd_sculta_validate_glb`, `lbd_sculta_build_prop`), and sandboxed Tauri commands (`detect_sculta_cli`, `list_sculta_props`, `read_sculta_prop_bytes` limited to single-component `.glb` files ≤ 15 MiB under `$APPDATA/sculta_props/`).
+
+<p align="center">
+  <img src="assets/blindbox-3d-showcase.png" alt="Sculta 3D Blind-Box Maltese Showcase" width="760">
+</p>
 
 ---
 
@@ -168,6 +181,10 @@ Press the global boss key **`Ctrl+Shift+H`** at any time to immediately hide all
 
 #### 3. Can I replace the Maltese sprite or use Ollama instead of a bundled GGUF?
 Yes. Open the in-app Settings dialog to point at any local Ollama or OpenAI-compatible API, or pack a 6-mood pet bundle matching [`public/pets/maltese/manifest.json`](./public/pets/maltese/manifest.json) and validate it with `python3 scripts/liubendou_cli.py --json --yes validate-pet <path>`.
+
+## Attribution & Third-Party Credits
+
+- **[`wrong-nebula/sculta`](https://github.com/wrong-nebula/sculta)** (`GPL-3.0-or-later`): The 12 preset 3D `.glb` blind-box meshes in `public/pets/3d/presets/` were compiled using **Sculta 0.4.7**, and the optional grammar file [`scripts/sculta_models/sculta_pipe.gbnf`](./scripts/sculta_models/sculta_pipe.gbnf) is adapted from Sculta under `GPL-3.0-or-later`.
 
 ## License
 

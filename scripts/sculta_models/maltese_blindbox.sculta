@@ -1,0 +1,228 @@
+# Q-version blind-box Maltese puppy v3 (Pixar x POP MART creamy fairytale aesthetic)
+# Units: millimeters (exported to glTF Y-up meters: Sculta (x, y, z) -> glTF (x, z, -y))
+# Front faces -Y in Sculta -> +Z in glTF. Puppy's left (+X) carries the sky-blue bow.
+units("mm")
+smooth(80)
+
+# --- Body (plump seated marshmallow mochi torso, soft rounded shoulders, flat bottom at z = 0) ---
+body = revolve([
+    (0.0, 0.0),
+    (39.0, 0.0),
+    (50.5, 4.5),
+    (57.5, 14.0),
+    (61.0, 27.0),
+    (60.5, 43.0),
+    (57.5, 59.0),
+    (53.0, 74.0),
+    (47.8, 87.5),
+    (42.2, 99.0),
+    (35.0, 108.5),
+    (24.5, 115.5),
+    (0.0, 118.0),
+], segs=32)
+  | scale(1.06, 1.00, 0.94)
+  | pivot("base")
+  | mat("cream_fur", color=(0.992, 0.970, 0.935), metallic=0.0, roughness=0.66)
+
+# --- Seated Front Paws (plump baby mochi arms peeking proudly forward, z = 0) ---
+def front_paw(side) = (
+    revolve([
+        (0.0, 0.0),
+        (14.0, 0.0),
+        (18.0, 5.5),
+        (18.5, 14.0),
+        (17.5, 30.0),
+        (16.2, 46.0),
+        (13.2, 56.0),
+        (7.5, 61.5),
+        (0.0, 63.0),
+    ], segs=22)
+    | scale(1.04, 1.16, 1.0)
+    | add(sphere(14.5, segs=16, rings=10) | scale(1.14, 1.42, 0.78) | move(0, -11.5, 10.5))
+    | remesh(voxel_size=3.8)
+    | rot(-10, 0, side * 16)
+    | align_z0(0)
+    | move(side * 28.5, -39.0, 0.0)
+)
+
+paw_fl = front_paw(1)
+  | pivot((27.0, -27.0, 48.0))
+  | mat("cream_fur", color=(0.992, 0.970, 0.935), metallic=0.0, roughness=0.66)
+
+paw_fr = front_paw(-1)
+  | pivot((-27.0, -27.0, 48.0))
+  | mat("cream_fur", color=(0.992, 0.970, 0.935), metallic=0.0, roughness=0.66)
+
+# --- Seated Hind Paws (soft tucked haunches flanking belly, resting at z = 0) ---
+def hind_paw(side) = (
+    sphere(25.5, segs=18, rings=12) | scale(0.92, 1.16, 0.94) | move(0, 6, 22)
+    | add(sphere(14.5, segs=16, rings=10) | scale(1.08, 1.44, 0.74) | move(side * 4, -18, 10.0))
+    | remesh(voxel_size=4.2)
+    | rot(0, 0, side * 24)
+    | align_z0(0)
+    | move(side * 48.0, 5.0, 0.0)
+)
+
+paw_bl = hind_paw(1)
+  | pivot((42.0, 12.0, 24.0))
+  | mat("cream_fur", color=(0.992, 0.970, 0.935), metallic=0.0, roughness=0.66)
+
+paw_br = hind_paw(-1)
+  | pivot((-42.0, 12.0, 24.0))
+  | mat("cream_fur", color=(0.992, 0.970, 0.935), metallic=0.0, roughness=0.66)
+
+# --- Fluffy Curled Comma Tail (silky smooth plump plume, rear +Y -> glTF -Z) ---
+tail = revolve([
+    (0.0, 0.0),
+    (11.0, 3.0),
+    (17.5, 13.0),
+    (21.5, 27.0),
+    (22.0, 42.0),
+    (19.0, 56.0),
+    (13.0, 66.5),
+    (6.2, 72.5),
+    (0.0, 74.5),
+], segs=22)
+  | scale(0.96, 1.06, 1.0)
+  | deform("bend", axis=x, angle=-52, subdivs=2)
+  | subsurf(levels=1)
+  | rot(-28, 0, 0)
+  | move(0.0, 42.0, 22.0)
+  | pivot((0.0, 44.0, 26.0))
+  | mat("vanilla_fur", color=(0.978, 0.944, 0.892), metallic=0.0, roughness=0.70)
+
+# --- Big Chibi Head (ultra-plump silky marshmallow oval, squishable cheeks) ---
+head = sphere(72.0, segs=28, rings=20) | scale(1.18, 1.02, 0.92)
+  | add(sphere(46.0, segs=22, rings=14) | scale(1.16, 0.96, 0.86) | move(39, -12, -16))
+  | add(sphere(46.0, segs=22, rings=14) | scale(1.16, 0.96, 0.86) | move(-39, -12, -16))
+  | add(sphere(42.0, segs=20, rings=12) | scale(1.18, 0.96, 0.78) | move(0, -10, 31))
+  | remesh(voxel_size=6.8)
+  | move(0, -2, 165)
+  | pivot((0.0, 0.0, 108.0))
+  | mat("cream_fur", color=(0.992, 0.970, 0.935), metallic=0.0, roughness=0.66)
+
+# --- Silky Smooth Symmetrical Floppy Maltese Ears (plush teardrop bell cushions) ---
+_ear_base = revolve([
+    (0.0, -98.0),
+    (11.5, -96.0),
+    (22.0, -88.0),
+    (29.0, -74.0),
+    (31.5, -56.0),
+    (29.5, -36.0),
+    (24.5, -18.0),
+    (17.5, -5.0),
+    (9.5, 3.0),
+    (0.0, 6.0),
+], segs=20)
+  | scale(0.64, 1.08, 1.0)
+  | subsurf(levels=1)
+
+ear_l = _ear_base
+  | rot(4, -22, 0)
+  | move(63.0, -2.0, 204.0)
+  | pivot((63.0, -2.0, 204.0))
+  | mat("ear_cream", color=(0.974, 0.928, 0.862), metallic=0.0, roughness=0.72)
+
+ear_r = _ear_base
+  | rot(4, 22, 0)
+  | move(-63.0, -2.0, 204.0)
+  | pivot((-63.0, -2.0, 204.0))
+  | mat("ear_cream", color=(0.974, 0.928, 0.862), metallic=0.0, roughness=0.72)
+
+# --- Cute Dainty Rounded Snout / Muzzle (front = -Y -> glTF +Z) ---
+snout = sphere(17.5, segs=24, rings=16)
+  | scale(1.38, 0.72, 0.84)
+  | move(0.0, -72.0, 147.5)
+  | pivot((0.0, -64.0, 148.0))
+  | mat("muzzle_white", color=(0.996, 0.988, 0.972), metallic=0.0, roughness=0.62)
+
+# --- Glossy Black Button Nose (tucked sweetly on upper snout) ---
+nose = sphere(8.4, segs=20, rings=14)
+  | scale(1.24, 0.74, 0.86)
+  | move(0.0, -82.6, 153.0)
+  | pivot((0.0, -78.0, 153.0))
+  | mat("nose_black", color=(0.085, 0.062, 0.062), metallic=0.05, roughness=0.12)
+
+# --- Big Soulful Glossy Eyes (low-set wide kawaii spacing) ---
+eye_l = sphere(14.0, segs=22, rings=16)
+  | scale(0.98, 0.56, 1.04)
+  | rot(0, 0, 20)
+  | move(33.5, -70.8, 164.5)
+  | pivot((33.5, -67.0, 164.5))
+  | mat("eye_gloss", color=(0.05, 0.036, 0.04), metallic=0.06, roughness=0.05)
+
+eye_r = sphere(14.0, segs=22, rings=16)
+  | scale(0.98, 0.56, 1.04)
+  | rot(0, 0, -20)
+  | move(-33.5, -70.8, 164.5)
+  | pivot((-33.5, -67.0, 164.5))
+  | mat("eye_gloss", color=(0.05, 0.036, 0.04), metallic=0.06, roughness=0.05)
+
+# --- Sparkling Eye Catchlights (upper-left highlight dots, seated flush on eyes) ---
+eye_hi_l = sphere(4.2, segs=14, rings=10)
+  | scale(1.0, 0.42, 1.0)
+  | rot(0, 0, 20)
+  | move(29.8, -76.7, 170.0)
+  | pivot((29.8, -76.7, 170.0))
+  | mat("eye_sparkle", color=(1.0, 1.0, 1.0), metallic=0.0, roughness=0.06, emissive=(1.0, 1.0, 1.0), emissive_strength=0.45)
+
+eye_hi_r = sphere(4.2, segs=14, rings=10)
+  | scale(1.0, 0.42, 1.0)
+  | rot(0, 0, -20)
+  | move(-37.0, -75.8, 170.0)
+  | pivot((-37.0, -75.8, 170.0))
+  | mat("eye_sparkle", color=(1.0, 1.0, 1.0), metallic=0.0, roughness=0.06, emissive=(1.0, 1.0, 1.0), emissive_strength=0.45)
+
+# --- Soft Rosy Blush Cheeks ---
+cheek_l = sphere(11.5, segs=18, rings=12)
+  | scale(1.26, 0.34, 0.78)
+  | rot(0, 0, 32)
+  | move(54.5, -59.5, 147.5)
+  | pivot((54.5, -59.5, 147.5))
+  | mat("blush_pink", color=(0.99, 0.66, 0.70), metallic=0.0, roughness=0.78)
+
+cheek_r = sphere(11.5, segs=18, rings=12)
+  | scale(1.26, 0.34, 0.78)
+  | rot(0, 0, -32)
+  | move(-54.5, -59.5, 147.5)
+  | pivot((-54.5, -59.5, 147.5))
+  | mat("blush_pink", color=(0.99, 0.66, 0.70), metallic=0.0, roughness=0.78)
+
+# --- Signature Plush Sky-Blue Hair Bow (bold plump loops + trailing tails facing forward) ---
+def bow_wing(side) = (
+    revolve([
+        (0.0, 0.0),
+        (9.5, 2.0),
+        (17.0, 12.0),
+        (20.5, 23.0),
+        (17.0, 32.0),
+        (9.0, 36.5),
+        (0.0, 37.5),
+    ], segs=20)
+    | scale(0.95, 0.56, 1.0)
+    | rot(0, side * 90, 0)
+    | add(
+        box(12.5, 5.5, 24.0)
+        | bevel(all, 2.2, segs=2)
+        | rot(0, side * 28, 0)
+        | move(side * 15.0, 0.5, -16.5)
+    )
+    | remesh(voxel_size=3.0)
+    | rot(24, 24, -10)
+    | move(44.0, -26.0, 225.0)
+)
+
+bow_l = bow_wing(1)
+  | pivot((44.0, -26.0, 225.0))
+  | mat("sky_bow", color=(0.48, 0.76, 0.96), metallic=0.0, roughness=0.38)
+
+bow_r = bow_wing(-1)
+  | pivot((44.0, -26.0, 225.0))
+  | mat("sky_bow", color=(0.48, 0.76, 0.96), metallic=0.0, roughness=0.38)
+
+bow_center = sphere(10.5, segs=18, rings=12)
+  | scale(0.94, 0.80, 1.08)
+  | rot(24, 24, -10)
+  | move(44.0, -26.0, 225.0)
+  | pivot((44.0, -26.0, 225.0))
+  | mat("sky_bow_knot", color=(0.35, 0.64, 0.92), metallic=0.0, roughness=0.34)

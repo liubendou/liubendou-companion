@@ -1,0 +1,17 @@
+# Warm champagne-gold collar jingle bell (origin at top hanging eyelet center z = 0)
+# Hangs downward along -Z (in glTF: -Y) so pendulum swing rotates cleanly at origin
+units("mm")
+smooth(74)
+
+_eyelet = torus(4.2, 1.4, segs=20, rings=10) | rot(90, 0, 0) | move(0, 0, 0.0)
+_bell_body = sphere(13.5, segs=26, rings=18) | move(0, 0, -16.5)
+_waist_band = torus(13.4, 1.4, segs=28, rings=10) | move(0, 0, -16.5)
+_slot_cut = box(11.0, 12.0, 2.6) | move(0, -10.5, -24.5)
+_hole_cut = cyl(2.8, 12.0, segs=12) | rot(90, 0, 0) | move(0, -10.5, -24.5)
+
+brass_bell = _bell_body
+  | add(_waist_band)
+  | cut(_slot_cut)
+  | cut(_hole_cut)
+  | add(_eyelet)
+  | mat("champagne_brass", color=(0.93, 0.74, 0.34), metallic=0.90, roughness=0.22)

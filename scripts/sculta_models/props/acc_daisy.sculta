@@ -1,0 +1,22 @@
+# Cute 6-petal cream daisy hair accessory (origin at bottom center z = 0)
+# Diameter ~52 mm, faces upward (+Z in Sculta / +Y in glTF)
+units("mm")
+smooth(72)
+
+def petal(a) = (
+    sphere(9.5, segs=14, rings=10)
+    | scale(0.76, 1.42, 0.46)
+    | move(0, -13.5, 4.6)
+    | rot(0, 0, a)
+)
+
+petals = sphere(7.5, segs=12, rings=8) | scale(1.0, 1.0, 0.42) | move(0, 0, 3.6)
+  | add([petal(i * 60) for i in range(6)])
+  | remesh(voxel_size=1.9)
+  | align_z0(0)
+  | mat("daisy_cream", color=(0.996, 0.985, 0.945), metallic=0.0, roughness=0.52)
+
+flower_center = sphere(8.4, segs=18, rings=12)
+  | scale(1.0, 1.0, 0.68)
+  | move(0, 0, 7.2)
+  | mat("daisy_sun_yellow", color=(1.0, 0.84, 0.28), metallic=0.0, roughness=0.45)

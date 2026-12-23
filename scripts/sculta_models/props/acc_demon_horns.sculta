@@ -1,0 +1,26 @@
+# Cute rounded marshmallow devil horns pair (origin at midpoint between horn roots z = 0)
+# Span ~100 mm wide, height ~44 mm
+units("mm")
+smooth(74)
+
+def cute_horn(side) = (
+    revolve([
+        (0.0, 0.0),
+        (12.0, 0.5),
+        (13.8, 6.0),
+        (11.6, 16.0),
+        (8.4, 27.0),
+        (5.4, 36.0),
+        (2.8, 41.5),
+        (0.0, 43.5),
+    ], segs=18)
+    | deform("bend", axis=y, angle=side * 34, subdivs=2)
+    | subsurf(levels=1)
+    | rot(-10, side * 12, 0)
+    | align_z0(0)
+    | move(side * 34.0, 0, 0)
+)
+
+horns = cute_horn(1)
+  | add(cute_horn(-1))
+  | mat("plum_devil_horn", color=(0.62, 0.14, 0.30), metallic=0.08, roughness=0.22)

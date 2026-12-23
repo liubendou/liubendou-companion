@@ -1,0 +1,25 @@
+# Warm champagne-gold royal pearl mini crown (--scene: crown_body + gem)
+# Origin at base center z = 0, diameter ~74 mm, height ~44 mm, front gem faces -Y (+Z glTF)
+units("mm")
+smooth(72)
+
+_base_ring = torus(31.0, 4.5, segs=32, rings=12) | move(0, 0, 4.5)
+_band = pipe(34.0, 27.5, 19.0) | move(0, 0, 12.5)
+
+def crown_prong(a) = (
+    cone(8.2, 2.2, 24.0, segs=14)
+    | move(30.8 * cos(rad(a)), 30.8 * sin(rad(a)), 27.5)
+    | add(sphere(4.6, segs=12, rings=8) | move(30.8 * cos(rad(a)), 30.8 * sin(rad(a)), 40.2))
+)
+
+crown_body = _base_ring
+  | add(_band)
+  | add([crown_prong(i * 72 - 90) for i in range(5)])
+  | remesh(voxel_size=2.4)
+  | align_z0(0)
+  | mat("royal_warm_gold", color=(0.98, 0.80, 0.36), metallic=0.88, roughness=0.24)
+
+gem = sphere(7.2, segs=18, rings=12)
+  | scale(1.06, 0.58, 1.18)
+  | move(0.0, -35.8, 15.5)
+  | mat("crown_ruby_gem", color=(0.98, 0.24, 0.44), metallic=0.08, roughness=0.10, emissive=(0.95, 0.20, 0.38), emissive_strength=0.45)

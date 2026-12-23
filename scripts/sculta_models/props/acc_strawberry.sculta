@@ -1,0 +1,41 @@
+# Plump candy-glossy strawberry hair accessory (origin at base center z = 0)
+# Height ~44 mm, diameter ~34 mm
+units("mm")
+smooth(72)
+
+berry_body = revolve([
+    (0.0, 0.0),
+    (6.2, 1.5),
+    (11.8, 7.0),
+    (15.2, 15.0),
+    (16.6, 23.0),
+    (15.5, 30.0),
+    (11.8, 35.0),
+    (5.5, 37.5),
+    (0.0, 38.0),
+], segs=24)
+  | mat("strawberry_pink_red", color=(0.98, 0.30, 0.43), metallic=0.0, roughness=0.22)
+
+def calyx_leaf(a) = (
+    sphere(7.5, segs=12, rings=8)
+    | scale(0.62, 1.38, 0.30)
+    | rot(-14, 0, 0)
+    | move(0, -8.5, 37.5)
+    | rot(0, 0, a)
+)
+
+leaf_crown = cyl(2.1, 8.5, segs=10) | move(0, 0, 40.5)
+  | add([calyx_leaf(i * 72) for i in range(5)])
+  | remesh(voxel_size=1.8)
+  | mat("strawberry_leaf_mint", color=(0.38, 0.78, 0.45), metallic=0.0, roughness=0.48)
+
+def seed_dot(a, r, z) = (
+    sphere(1.25, segs=8, rings=6)
+    | move(r * cos(rad(a)), r * sin(rad(a)), z)
+)
+
+seeds = sphere(1.25, segs=8, rings=6) | move(0, 15.8, 22.0)
+  | add([seed_dot(i * 60, 15.8, 22.0) for i in range(6)])
+  | add([seed_dot(i * 60 + 30, 13.6, 13.0) for i in range(6)])
+  | add([seed_dot(i * 72 + 15, 14.8, 29.0) for i in range(5)])
+  | mat("strawberry_seed_gold", color=(1.0, 0.90, 0.52), metallic=0.0, roughness=0.40)

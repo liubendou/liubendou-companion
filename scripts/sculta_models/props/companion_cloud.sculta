@@ -1,0 +1,20 @@
+# Fluffy marshmallow cloud companion nightlight (--scene: cloud_shell + glow_core)
+# Origin at center (0, 0, 0), width ~78 mm
+units("mm")
+smooth(76)
+
+cloud_shell = sphere(19.0, segs=18, rings=12) | move(0, 0, 5)
+  | add(sphere(15.5, segs=16, rings=10) | move(-20, 0, -2))
+  | add(sphere(15.5, segs=16, rings=10) | move(20, 0, -2))
+  | add(sphere(13.0, segs=14, rings=10) | move(-11, 2, -6))
+  | add(sphere(13.0, segs=14, rings=10) | move(11, 2, -6))
+  | add(sphere(13.5, segs=14, rings=10) | move(-9, -4, 4))
+  | add(sphere(12.5, segs=14, rings=10) | move(10, -3, 3))
+  | scale(1.0, 0.82, 0.90)
+  | remesh(voxel_size=3.2)
+  | mat("cloud_milk_shell", color=(0.97, 0.97, 1.0), metallic=0.0, roughness=0.38, alpha=0.86, transmission=0.32, ior=1.38)
+
+glow_core = sphere(12.0, segs=16, rings=10)
+  | scale(1.45, 0.72, 0.78)
+  | move(0, 0, -1)
+  | mat("cloud_glow_core", color=(1.0, 0.92, 0.76), metallic=0.0, roughness=0.22, emissive=(1.0, 0.88, 0.65), emissive_strength=2.0)

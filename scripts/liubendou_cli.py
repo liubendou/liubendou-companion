@@ -33,6 +33,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     models_dir = ROOT / "src-tauri" / "resources" / "models"
     models = sorted(p.name for p in models_dir.glob("*.gguf")) if models_dir.is_dir() else []
     has_llama = (ROOT / "src-tauri" / "resources" / "bin" / "llama-server.exe").is_file()
+    presets_3d_dir = ROOT / "public" / "pets" / "3d" / "presets"
+    presets_3d_manifest = presets_3d_dir / "manifest.json"
+    presets_3d_glbs = sorted(presets_3d_dir.rglob("*.glb")) if presets_3d_dir.is_dir() else []
     emit({
         "ok": True,
         "version": "0.9.1",
@@ -41,6 +44,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "optional_installer_tools": installer_tools,
         "bundled_llama_server_exe": has_llama,
         "local_gguf_models": models,
+        "pet_3d_presets": {
+            "manifest_present": presets_3d_manifest.is_file(),
+            "glb_count": len(presets_3d_glbs),
+        },
     }, args.json)
     return 0
 

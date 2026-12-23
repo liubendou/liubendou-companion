@@ -1,0 +1,28 @@
+# Round retro jelly tea-pink sunglasses (--scene: frame, lens_l, lens_r)
+# Origin at nose bridge center (0, 0, 0), front faces -Y -> +Z in glTF
+# Lens centers at x = +/-33.5 mm to align directly with maltese_blindbox eyes!
+units("mm")
+smooth(72)
+
+_rim_l = torus(19.5, 2.8, segs=30, rings=12) | rot(90, 0, 0) | move(33.5, 0, 0)
+_rim_r = torus(19.5, 2.8, segs=30, rings=12) | rot(90, 0, 0) | move(-33.5, 0, 0)
+_bridge = arc_tube(center=(0, 0, 2.0), rx=15.0, rz=5.2, start=10, end=170, r=2.3)
+_arm_l = cyl(2.0, 42.0, segs=10) | rot(90, 0, 0) | move(53.0, 21.0, 4.0)
+_arm_r = cyl(2.0, 42.0, segs=10) | rot(90, 0, 0) | move(-53.0, 21.0, 4.0)
+
+frame = _rim_l
+  | add(_rim_r)
+  | add(_bridge)
+  | add(_arm_l)
+  | add(_arm_r)
+  | mat("rose_gold_frame", color=(0.94, 0.78, 0.62), metallic=0.86, roughness=0.22)
+
+lens_l = cyl(18.2, 2.6, segs=28)
+  | rot(90, 0, 0)
+  | move(33.5, -0.2, 0)
+  | mat("jelly_tea_pink_lens", color=(0.92, 0.50, 0.56), metallic=0.0, roughness=0.08, alpha=0.52, transmission=0.58, ior=1.48)
+
+lens_r = cyl(18.2, 2.6, segs=28)
+  | rot(90, 0, 0)
+  | move(-33.5, -0.2, 0)
+  | mat("jelly_tea_pink_lens", color=(0.92, 0.50, 0.56), metallic=0.0, roughness=0.08, alpha=0.52, transmission=0.58, ior=1.48)

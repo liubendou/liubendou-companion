@@ -23,12 +23,22 @@ import {
 
 import "./pet/maltesePet.css";
 import { MaltesePetRenderer } from "./pet/MaltesePetRenderer";
-import { PENDANT_LIST, type PendantId } from "./pet/accessories";
+import { ACCESSORY_LIST, PENDANT_LIST, type AccessoryId, type PendantId } from "./pet/accessories";
 import { renderPolaroidCardDataUrl } from "./pet/polaroidCard";
 import { PetSoundEngine } from "./pet/soundFx";
 import { setSpatialAudioEnabled, updateSpatialAudioState } from "./pet/spatialAudio";
 import { StreamingVoiceCursor } from "./pet/voiceSynth";
-import type { HormoneSnapshot, MoodKey, PetHitArea } from "./pet/types";
+import type {
+  CompanionLightId,
+  HormoneSnapshot,
+  MoodKey,
+  PetHitArea,
+  PetRenderMode,
+  PetRenderer,
+  PetVisualState,
+  PropSocketId,
+  QualityTier,
+} from "./pet/types";
 import { BorderBeam } from "./components/ui/BorderBeam";
 import { MagneticButton } from "./components/ui/MagneticButton";
 import { SpotlightCard } from "./components/ui/SpotlightCard";
@@ -287,7 +297,111 @@ const CORNER_PLEAS = [
   "再不理我，我就要一直盯着这面墙生气了。",
 ];
 
+const STORAGE_KEY_RENDER_MODE = "lbd_pet_render_mode";
+const STORAGE_KEY_3D_TIER = "lbd_pet_3d_tier";
+const STORAGE_KEY_3D_COMPANION = "lbd_pet_3d_companion";
+
+const VALID_MOODS: readonly MoodKey[] = ["tsundere", "yandere", "shy", "pout", "happy", "sleepy"];
+const VALID_TIERS: readonly QualityTier[] = ["eco", "balanced", "ultra"];
+const VALID_COMPANIONS: readonly CompanionLightId[] = ["star", "cloud", "none"];
+const VALID_SOCKETS: readonly PropSocketId[] = [
+  "socket_head_top",
+  "socket_eye_bridge",
+  "socket_neck_collar",
+  "socket_hand_r",
+  "socket_orbit_companion",
+  "socket_pedestal",
+];
+
+type DemoBgMode = "dark" | "light" | "pink" | "checker";
+
+const DEMO_BG_STYLE: Record<DemoBgMode, React.CSSProperties> = {
+  dark: { background: "#0d0a14" },
+  light: { background: "#f8f5f2" },
+  pink: { background: "#ffe4ec" },
+  checker: {
+    backgroundImage: "repeating-conic-gradient(#d4d4d8 0% 25%, #f4f4f5 0% 50%)",
+    backgroundSize: "20px 20px",
+  },
+};
+
+function parseRenderMode(value: string | null): PetRenderMode | null {
+  if (value === "3d" || value === "2.5d") return value;
+  return null;
+}
+
+function parseQualityTier(value: string | null): QualityTier | null {
+  if (value && (VALID_TIERS as readonly string[]).includes(value)) return value as QualityTier;
+  return null;
+}
+
+function parseCompanionLight(value: string | null): CompanionLightId | null {
+  if (value && (VALID_COMPANIONS as readonly string[]).includes(value)) return value as CompanionLightId;
+  return null;
+}
+
+function parseMoodKey(value: string | null): MoodKey | null {
+  if (value && (VALID_MOODS as readonly string[]).includes(value)) return value as MoodKey;
+  return null;
+}
+
+function parseAccessoryId(value: string | null): AccessoryId | null {
+  if (value && ACCESSORY_LIST.some((a) => a.id === value)) return value as AccessoryId;
+  return null;
+}
+
+function parsePendantId(value: string | null): PendantId | null {
+  if (value && PENDANT_LIST.some((p) => p.id === value)) return value as PendantId;
+  return null;
+}
+
+function parseDemoBg(value: string | null): DemoBgMode | null {
+  if (value === "dark" || value === "light" || value === "pink" || value === "checker") return value;
+  return null;
+}
+
+function readStoredString(key: string): string | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredString(key: string, value: string): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore quota / sandbox errors
+  }
+}
+
 export const App: React.FC = () => {
+  const previewParams = useMemo(() => {
+    const empty = {
+      renderMode: null as PetRenderMode | null,
+      tier: null as QualityTier | null,
+      demoMood: null as MoodKey | null,
+      demoAcc: null as AccessoryId | null,
+      demoPendant: null as PendantId | null,
+      demoCompanion: null as CompanionLightId | null,
+      demoBg: null as DemoBgMode | null,
+    };
+    if (typeof window === "undefined") return empty;
+    const qs = new URLSearchParams(window.location.search);
+    const pet3dRaw = qs.get("pet3d");
+    return {
+      renderMode: (pet3dRaw === "1" ? "3d" : pet3dRaw === "0" ? "2.5d" : null) as PetRenderMode | null,
+      tier: parseQualityTier(qs.get("tier")),
+      demoMood: parseMoodKey(qs.get("demoMood")),
+      demoAcc: parseAccessoryId(qs.get("demoAcc")),
+      demoPendant: parsePendantId(qs.get("demoPendant")),
+      demoCompanion: parseCompanionLight(qs.get("demoCompanion")),
+      demoBg: parseDemoBg(qs.get("demoBg")),
+    };
+  }, []);
   const [hormones, setHormones] = useState<HormoneSnapshot>(INITIAL_HORMONES);
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [inputText, setInputText] = useState("");
@@ -403,7 +517,20 @@ export const App: React.FC = () => {
   const [dragOver, setDragOver] = useState(false);
   const [glancing, setGlancing] = useState(false);
   const dragDepthRef = useRef(0);
-  const [pendant, setPendant] = useState<PendantId>("none");
+  const [pendant, setPendant] = useState<PendantId>(() => previewParams.demoPendant ?? "none");
+  const [renderMode, setRenderMode] = useState<PetRenderMode>(
+    (): PetRenderMode =>
+      previewParams.renderMode ?? parseRenderMode(readStoredString(STORAGE_KEY_RENDER_MODE)) ?? "3d"
+  );
+  const [pet3dTier, setPet3dTier] = useState<QualityTier>(
+    () => previewParams.tier ?? parseQualityTier(readStoredString(STORAGE_KEY_3D_TIER)) ?? "balanced"
+  );
+  const [pet3dCompanion, setPet3dCompanion] = useState<CompanionLightId>(
+    () => previewParams.demoCompanion ?? parseCompanionLight(readStoredString(STORAGE_KEY_3D_COMPANION)) ?? "star"
+  );
+  const [pet3dAccessory, setPet3dAccessory] = useState<AccessoryId>(
+    () => previewParams.demoAcc ?? "none"
+  );
   const [polaroidCap, setPolaroidCap] = useState<{
     open: boolean;
     dataUrl: string | null;
@@ -415,7 +542,17 @@ export const App: React.FC = () => {
   glancingRef.current = glancing;
 
   const petMountRef = useRef<HTMLDivElement>(null);
-  const petInstanceRef = useRef<MaltesePetRenderer | null>(null);
+  const petInstanceRef = useRef<PetRenderer | null>(null);
+  const pendantRef = useRef<PendantId>(pendant);
+  pendantRef.current = pendant;
+  const pet3dTierRef = useRef<QualityTier>(pet3dTier);
+  pet3dTierRef.current = pet3dTier;
+  const pet3dCompanionRef = useRef<CompanionLightId>(pet3dCompanion);
+  pet3dCompanionRef.current = pet3dCompanion;
+  const pet3dAccessoryRef = useRef<AccessoryId>(pet3dAccessory);
+  pet3dAccessoryRef.current = pet3dAccessory;
+  const lastAppliedCompanionRef = useRef<CompanionLightId>(pet3dCompanion);
+  const lastAppliedAccessoryRef = useRef<AccessoryId>(pet3dAccessory);
   const soundRef = useRef<PetSoundEngine | null>(null);
   const touchCallbackRef = useRef<(part: PetHitArea) => void>(() => {});
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -433,7 +570,49 @@ export const App: React.FC = () => {
     soundRef.current = new PetSoundEngine();
   }
 
-  const mood: MoodKey = hormones.mood || "tsundere";
+  const mood: MoodKey = previewParams.demoMood ?? (hormones.mood || "tsundere");
+  const petVisualStateRef = useRef<PetVisualState>({
+    mood,
+    hormones,
+    isTyping: isTyping || ghostTyping,
+    heartRate,
+    activeBuff,
+    pendant,
+    coldWarLock: hormones.cold_war_lock,
+    cortisol: hormones.cortisol,
+  });
+  petVisualStateRef.current = {
+    mood,
+    hormones,
+    isTyping: isTyping || ghostTyping,
+    heartRate,
+    activeBuff,
+    pendant,
+    coldWarLock: hormones.cold_war_lock,
+    cortisol: hormones.cortisol,
+  };
+
+  const handleRenderModeChange = useCallback((next: PetRenderMode) => {
+    setRenderMode((prev) => (prev === next ? prev : next));
+    if (readStoredString(STORAGE_KEY_RENDER_MODE) !== next) {
+      writeStoredString(STORAGE_KEY_RENDER_MODE, next);
+    }
+  }, []);
+
+  const handleTierChange = useCallback((next: QualityTier) => {
+    setPet3dTier((prev) => (prev === next ? prev : next));
+    if (readStoredString(STORAGE_KEY_3D_TIER) !== next) {
+      writeStoredString(STORAGE_KEY_3D_TIER, next);
+    }
+  }, []);
+
+  const handleCompanionChange = useCallback((next: CompanionLightId) => {
+    lastAppliedCompanionRef.current = next;
+    setPet3dCompanion((prev) => (prev === next ? prev : next));
+    if (readStoredString(STORAGE_KEY_3D_COMPANION) !== next) {
+      writeStoredString(STORAGE_KEY_3D_COMPANION, next);
+    }
+  }, []);
   const isInterrogating = interrogationLeft > 0;
   const isFakeBlocked = fakeBlockSec > 0;
   const visual = isInterrogating ? MOOD_VISUAL.yandere : MOOD_VISUAL[mood] ?? MOOD_VISUAL.tsundere;
@@ -534,26 +713,118 @@ export const App: React.FC = () => {
     return () => window.clearInterval(t);
   }, [activeBuff, pushBubble]);
 
-  // 挂载可插拔马尔济斯桌宠模块
+  // 同步来自 StudioApp 的 3D 偏好变更
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY_RENDER_MODE) {
+        const next = parseRenderMode(e.newValue);
+        if (next) setRenderMode(next);
+      } else if (e.key === STORAGE_KEY_3D_TIER) {
+        const next = parseQualityTier(e.newValue);
+        if (next) setPet3dTier(next);
+      } else if (e.key === STORAGE_KEY_3D_COMPANION) {
+        const next = parseCompanionLight(e.newValue);
+        if (next) setPet3dCompanion(next);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  // 挂载可插拔马尔济斯桌宠模块（3D 软萌盲盒按需懒加载 / 2.5D 经典立绘）
   useEffect(() => {
     const el = petMountRef.current;
     if (!el) return;
-    const pet = new MaltesePetRenderer({
-      assetBasePath: "./pets/maltese",
-      stageSize: 174,
-      showHoverControls: true,
-      enableTauriDrag: true,
-    });
-    petInstanceRef.current = pet;
-    pet.mount(el);
-    pet.onTouch((part: PetHitArea) => {
-      touchCallbackRef.current(part);
-    });
+
+    if (renderMode === "2.5d") {
+      const pet = new MaltesePetRenderer({
+        assetBasePath: "./pets/maltese",
+        stageSize: 174,
+        showHoverControls: true,
+        enableTauriDrag: true,
+      });
+      petInstanceRef.current = pet;
+      pet.mount(el);
+      pet.onTouch((part: PetHitArea) => {
+        touchCallbackRef.current(part);
+      });
+      pet.setState(petVisualStateRef.current);
+      if (pendantRef.current !== "none") {
+        pet.setPendant?.(pendantRef.current);
+      }
+      if (pet3dAccessoryRef.current !== "none") {
+        pet.setAccessory?.(pet3dAccessoryRef.current);
+      }
+      return () => {
+        pet.unmount();
+        if (petInstanceRef.current === pet) {
+          petInstanceRef.current = null;
+        }
+      };
+    }
+
+    let cancelled = false;
+    let mountedPet: PetRenderer | null = null;
+    void (async () => {
+      try {
+        const { Pet3DRenderer } = await import("./pet/three");
+        if (cancelled) return;
+        const pet = new Pet3DRenderer({
+          assetBasePath: "./pets/3d/presets",
+          stageSize: 212,
+          initialTier: pet3dTierRef.current,
+          initialCompanionLight: pet3dCompanionRef.current,
+          initialPendant: pendantRef.current,
+          initialAccessory: pet3dAccessoryRef.current,
+          showHoverControls: true,
+          enableTauriDrag: true,
+          onSwitchTo2D: () => handleRenderModeChange("2.5d"),
+          onFallbackTo2D: (reason) => {
+            if (cancelled) return;
+            toast("3D 渲染暂不可用，已切回 2.5D 模式", {
+              description: reason,
+              duration: 4500,
+            });
+            handleRenderModeChange("2.5d");
+          },
+          onTierChange: (tier) => handleTierChange(tier),
+          onAccessoryChange: (acc) => {
+            lastAppliedAccessoryRef.current = acc;
+            setPet3dAccessory((prev) => (prev === acc ? prev : acc));
+          },
+          onCompanionChange: (comp) => handleCompanionChange(comp),
+        });
+        if (cancelled) {
+          pet.unmount();
+          return;
+        }
+        mountedPet = pet;
+        petInstanceRef.current = pet;
+        lastAppliedCompanionRef.current = pet3dCompanionRef.current;
+        lastAppliedAccessoryRef.current = pet3dAccessoryRef.current;
+        pet.mount(el);
+        pet.onTouch((part: PetHitArea) => {
+          touchCallbackRef.current(part);
+        });
+        pet.setState(petVisualStateRef.current);
+      } catch (err) {
+        if (cancelled) return;
+        toast("3D 模块加载失败，已切回 2.5D 模式", {
+          description: err instanceof Error ? err.message : String(err),
+          duration: 4500,
+        });
+        handleRenderModeChange("2.5d");
+      }
+    })();
+
     return () => {
-      pet.unmount();
-      petInstanceRef.current = null;
+      cancelled = true;
+      mountedPet?.unmount();
+      if (mountedPet && petInstanceRef.current === mountedPet) {
+        petInstanceRef.current = null;
+      }
     };
-  }, []);
+  }, [renderMode, handleRenderModeChange, handleTierChange, handleCompanionChange]);
 
   useEffect(() => {
     petInstanceRef.current?.setState({
@@ -568,14 +839,66 @@ export const App: React.FC = () => {
     });
   }, [mood, hormones, isTyping, ghostTyping, heartRate, activeBuff, pendant]);
 
+  useEffect(() => {
+    const pet = petInstanceRef.current;
+    if (!pet?.setQualityTier) return;
+    const diag = pet.getDiagnostics?.();
+    if (diag && diag.tier === pet3dTier) return;
+    pet.setQualityTier(pet3dTier);
+  }, [pet3dTier]);
+
+  useEffect(() => {
+    if (lastAppliedCompanionRef.current === pet3dCompanion) return;
+    lastAppliedCompanionRef.current = pet3dCompanion;
+    petInstanceRef.current?.setCompanionLight?.(pet3dCompanion);
+  }, [pet3dCompanion]);
+
+  useEffect(() => {
+    if (lastAppliedAccessoryRef.current === pet3dAccessory) return;
+    lastAppliedAccessoryRef.current = pet3dAccessory;
+    petInstanceRef.current?.setAccessory?.(pet3dAccessory);
+  }, [pet3dAccessory]);
+
+  // 3D 模式且在 Tauri 环境下，每 2.5s 轮询全屏忙碌状态自动暂停/恢复渲染
+  useEffect(() => {
+    if (renderMode !== "3d" || !isTauri) return;
+    let cancelled = false;
+    const poll = () => {
+      void invokeBackend<boolean>("get_fullscreen_busy")
+        .then((busy) => {
+          if (cancelled) return;
+          const pet = petInstanceRef.current as
+            | (PetRenderer & { setPausedByFullscreen?: (paused: boolean) => void })
+            | null;
+          pet?.setPausedByFullscreen?.(Boolean(busy));
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      const pet = petInstanceRef.current as
+        | (PetRenderer & { setPausedByFullscreen?: (paused: boolean) => void })
+        | null;
+      pet?.setPausedByFullscreen?.(false);
+    };
+  }, [renderMode]);
+
   const handleCapturePolaroid = useCallback(
     (customCaption?: string, customOs?: string) => {
       const pet = petInstanceRef.current;
       if (!pet) return;
       const spec = PENDANT_LIST.find((item) => item.id === pendant);
       const caption = customCaption || bubbleText || "这一秒被我偷偷定格了";
+      const petCanvas = pet.captureFrameCanvas?.() ?? null;
+      if (!petCanvas) {
+        toast("当前画面暂不支持拍立得抓拍", { duration: 2500 });
+        return;
+      }
       const dataUrl = renderPolaroidCardDataUrl({
-        petCanvas: pet.captureFrameCanvas(),
+        petCanvas,
         mood,
         heartRate,
         caption,
@@ -962,7 +1285,7 @@ export const App: React.FC = () => {
       "audio-meter-pulse": (ev) => {
         const p = ev.payload as AudioMeterPulse | undefined;
         if (!p) return;
-        petInstanceRef.current?.applyAudioPulse(
+        petInstanceRef.current?.applyAudioPulse?.(
           p.peak,
           p.beat,
           p.event,
@@ -973,8 +1296,33 @@ export const App: React.FC = () => {
         const next = String(ev.payload || "none") as PendantId;
         if (PENDANT_LIST.some((item) => item.id === next)) {
           setPendant(next);
-          petInstanceRef.current?.setPendant(next);
+          petInstanceRef.current?.setPendant?.(next);
         }
+      },
+      "pet-3d-prop-ready": (ev) => {
+        const payload = ev.payload as
+          | { file_name?: string; fileName?: string; socket?: string; label?: string }
+          | undefined;
+        const fileName = payload?.fileName || payload?.file_name;
+        if (!fileName || !isTauri) return;
+        const pet = petInstanceRef.current;
+        if (!pet?.loadCustomPropBytes) return;
+        const rawSocket = payload?.socket;
+        const socket: PropSocketId =
+          rawSocket && (VALID_SOCKETS as readonly string[]).includes(rawSocket)
+            ? (rawSocket as PropSocketId)
+            : "socket_head_top";
+        void invokeBackend<number[]>("read_sculta_prop_bytes", { fileName })
+          .then((byteArr) => {
+            const buffer = new Uint8Array(byteArr).buffer;
+            return pet.loadCustomPropBytes?.(socket, buffer, payload?.label ?? fileName);
+          })
+          .then(() => {
+            toast.success("已热加载 3D 自定义道具", { description: payload?.label ?? fileName });
+          })
+          .catch((err) => {
+            toast.error("加载 3D 自定义道具失败", { description: String(err) });
+          });
       },
       "polaroid-ready-hint": (ev) => {
         const hint = ev.payload as PolaroidReadyHint | undefined;
@@ -1115,7 +1463,7 @@ export const App: React.FC = () => {
         .catch(() => {});
       void invokeBackend<string>("get_pendant")
         .then((pid) => {
-          if (cancelled) return;
+          if (cancelled || previewParams.demoPendant) return;
           const valid = (PENDANT_LIST.some((item) => item.id === pid) ? pid : "none") as PendantId;
           setPendant(valid);
         })
@@ -2175,6 +2523,7 @@ export const App: React.FC = () => {
   return (
     <div
       className="relative h-full w-full p-[1px]"
+      style={previewParams.demoBg ? DEMO_BG_STYLE[previewParams.demoBg] : undefined}
       onDragEnter={(e) => {
         e.preventDefault();
         dragDepthRef.current += 1;
@@ -2220,7 +2569,7 @@ export const App: React.FC = () => {
           "companion-shell flip-face flex h-full w-full flex-col overflow-hidden rounded-[22px] text-zinc-100 transition-colors duration-500",
           !miniMode && viewFace === "room" && "pointer-events-none",
           glitchFlash && "crt-glitch-shell",
-          miniMode
+          miniMode || previewParams.demoBg
             ? "mini-mode bg-transparent shadow-none"
             : isInterrogating
               ? "bg-[#11060d]/96 shadow-[0_24px_70px_rgba(190,18,60,0.48)] backdrop-blur-2xl"
@@ -2228,7 +2577,7 @@ export const App: React.FC = () => {
         )}
       >
         {/* 流光边框 + 动态情绪极光 + 审讯室暗红胶片暗角 */}
-        {!miniMode && (
+        {!miniMode && !previewParams.demoBg && (
           <>
             <BorderBeam
               colorFrom={isInterrogating ? visual.beamFrom : winAccent || visual.beamFrom}
@@ -2480,6 +2829,28 @@ export const App: React.FC = () => {
             if (miniMode) void toggleMiniMode(false);
           }}
         >
+          {!miniMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRenderModeChange(renderMode === "3d" ? "2.5d" : "3d");
+              }}
+              title={
+                renderMode === "3d"
+                  ? "当前：3D 软萌盲盒模式（点击切换 2.5D 纸片立绘）"
+                  : "当前：2.5D 纸片立绘（点击切换 3D 软萌盲盒模式）"
+              }
+              className={cn(
+                "absolute top-1.5 right-3 z-30 inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-medium backdrop-blur-md transition",
+                renderMode === "3d"
+                  ? "border-amber-300/45 bg-amber-400/14 text-amber-100 hover:bg-amber-400/24"
+                  : "border-white/15 bg-black/35 text-zinc-300 hover:border-rose-300/40 hover:text-rose-100"
+              )}
+            >
+              <span>{renderMode === "3d" ? "✨ 3D" : "2.5D"}</span>
+            </button>
+          )}
           {!miniMode && activeBuff && BUFF_META[activeBuff] && buffSec > 0 && (
             <div
               className={cn(
@@ -2894,7 +3265,7 @@ export const App: React.FC = () => {
       </div>
 
       {/* 背面：3D 翻转进入「他的秘密阁楼」 */}
-      {!miniMode && (
+      {!miniMode && !previewParams.demoBg && (
         <div
           data-face-inactive={viewFace !== "room"}
           className={cn(

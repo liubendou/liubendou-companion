@@ -1,0 +1,44 @@
+# Double-layer macaron cream pedestal (top surface at exact z = 0 in Sculta / y = 0 in glTF)
+# Diameter ~216 mm (<= 0.22 m), height 46 mm (z = -46..0)
+units("mm")
+smooth(70)
+
+# Bottom cream biscuit meringue shell (z = -46..-28)
+macaron_bottom = revolve([
+    (0.0, -46.0),
+    (90.0, -46.0),
+    (99.0, -43.5),
+    (104.5, -38.0),
+    (106.0, -32.0),
+    (102.0, -27.5),
+    (0.0, -27.5),
+], segs=40)
+  | mat("macaron_cream", color=(0.99, 0.96, 0.90), metallic=0.0, roughness=0.58)
+
+# Strawberry pink buttercream filling layer (z = -31..-15, plump scalloped peek)
+filling = torus(96.5, 12.2, segs=40, rings=16)
+  | scale(1.0, 1.0, 0.80)
+  | move(0, 0, -23.0)
+  | add(cyl(96.5, 16.0, segs=40) | move(0, 0, -23.0))
+  | mat("strawberry_cream", color=(0.985, 0.70, 0.76), metallic=0.0, roughness=0.48)
+
+# Warm champagne-gold delicate trim rings (top & bottom seam accents)
+trim_ring_lo = torus(103.5, 2.2, segs=44, rings=10)
+  | move(0, 0, -29.0)
+  | mat("champagne_gold", color=(0.90, 0.76, 0.48), metallic=0.88, roughness=0.26)
+
+trim_ring_hi = torus(103.5, 2.2, segs=44, rings=10)
+  | move(0, 0, -16.5)
+  | mat("champagne_gold", color=(0.90, 0.76, 0.48), metallic=0.88, roughness=0.26)
+
+# Top milk-cream biscuit shell (flat landing stage at exact z = 0.0)
+macaron_top = revolve([
+    (0.0, -17.5),
+    (102.0, -17.5),
+    (106.0, -12.0),
+    (104.5, -5.5),
+    (98.5, -1.2),
+    (89.0, 0.0),
+    (0.0, 0.0),
+], segs=40)
+  | mat("macaron_cream_top", color=(0.995, 0.972, 0.925), metallic=0.0, roughness=0.52)

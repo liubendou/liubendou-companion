@@ -16,6 +16,7 @@ pub mod persona;
 pub mod prebake;
 pub mod roamer;
 pub mod screen_coords;
+pub mod sculta_assets;
 pub mod secrets_36;
 pub mod sidecar;
 pub mod story_arc;
@@ -359,6 +360,11 @@ fn show_note_window(app: &tauri::AppHandle, note: &StickyNote) {
         let _ = win.show();
         let _ = win.emit("note-show", note);
     }
+}
+
+#[tauri::command]
+fn get_fullscreen_busy() -> bool {
+    screen_coords::is_fullscreen_or_busy()
 }
 
 #[tauri::command]
@@ -3189,6 +3195,10 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            get_fullscreen_busy,
+            sculta_assets::detect_sculta_cli,
+            sculta_assets::list_sculta_props,
+            sculta_assets::read_sculta_prop_bytes,
             get_status,
             send_message,
             regenerate_last_reply,

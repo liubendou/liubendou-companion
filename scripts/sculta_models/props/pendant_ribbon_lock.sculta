@@ -1,0 +1,28 @@
+# Crimson velvet heart padlock pendant (--scene: lock_body + glow_heart)
+# Origin at top hanging ring center z = 0, hangs down along -Z (-Y in glTF)
+units("mm")
+smooth(74)
+
+_shackle = torus(6.8, 1.8, segs=22, rings=10) | rot(90, 0, 0) | move(0, 0, -5.0)
+_lobe_l = sphere(10.2, segs=16, rings=12) | scale(1.0, 0.62, 1.04) | move(-6.8, 0, -15.5)
+_lobe_r = sphere(10.2, segs=16, rings=12) | scale(1.0, 0.62, 1.04) | move(6.8, 0, -15.5)
+_tip = revolve([
+    (0.0, -32.2),
+    (5.8, -29.8),
+    (12.0, -22.8),
+    (14.6, -16.5),
+    (0.0, -14.8),
+], segs=22) | scale(1.08, 0.56, 1.0)
+
+lock_body = _lobe_l
+  | add(_lobe_r)
+  | add(_tip)
+  | remesh(voxel_size=1.8)
+  | add(_shackle)
+  | mat("velvet_crimson_lock", color=(0.72, 0.10, 0.27), metallic=0.14, roughness=0.32)
+
+glow_heart = sphere(4.8, segs=16, rings=12) | scale(0.96, 0.56, 1.04) | move(-2.8, -6.4, -18.2)
+  | add(sphere(4.8, segs=16, rings=12) | scale(0.96, 0.56, 1.04) | move(2.8, -6.4, -18.2))
+  | add(revolve([(0.0, -26.8), (2.4, -25.2), (5.2, -21.0), (5.4, -18.2), (0.0, -17.8)], segs=16) | scale(1.08, 0.54, 1.0) | move(0, -6.4, 0))
+  | remesh(voxel_size=1.15)
+  | mat("glow_heart_emissive", color=(1.0, 0.36, 0.58), metallic=0.0, roughness=0.18, emissive=(1.0, 0.26, 0.48), emissive_strength=1.9)

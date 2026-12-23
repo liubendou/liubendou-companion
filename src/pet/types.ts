@@ -1,8 +1,29 @@
-import type { PendantId } from "./accessories";
+import type { AccessoryId, PendantId } from "./accessories";
 
 export type MoodKey = "tsundere" | "yandere" | "shy" | "pout" | "happy" | "sleepy";
 
 export type PetHitArea = "head" | "cheek" | "poke_spam";
+
+export type PetRenderMode = "2.5d" | "3d";
+
+export type QualityTier = "eco" | "balanced" | "ultra";
+
+export type CompanionLightId = "none" | "star" | "cloud";
+
+export type PropSocketId =
+  | "socket_head_top"
+  | "socket_eye_bridge"
+  | "socket_neck_collar"
+  | "socket_hand_r"
+  | "socket_orbit_companion"
+  | "socket_pedestal";
+
+export interface PetRendererDiagnostics {
+  tier: QualityTier;
+  triangles: number;
+  fps: number;
+  usingFallbackMesh: boolean;
+}
 
 export interface HormoneSnapshot {
   dopamine: number;
@@ -43,4 +64,12 @@ export interface PetRenderer {
   setState(state: PetVisualState): void;
   onTouch(handler: (part: PetHitArea) => void): void;
   unmount(): void;
+  captureFrameCanvas?(): HTMLCanvasElement | null;
+  applyAudioPulse?(peak: number, beat: boolean, event?: string, accent?: string): void;
+  setPendant?(id: PendantId): void;
+  setAccessory?(id: AccessoryId): void;
+  setCompanionLight?(id: CompanionLightId): void;
+  setQualityTier?(tier: QualityTier): void;
+  loadCustomPropBytes?(socket: PropSocketId, bytes: ArrayBuffer, label?: string): Promise<void>;
+  getDiagnostics?(): PetRendererDiagnostics;
 }

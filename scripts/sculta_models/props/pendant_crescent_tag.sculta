@@ -1,0 +1,21 @@
+# Silver crescent moon & tiny star pendant (origin at top eyelet center z = 0)
+# Hangs downward along -Z (-Y in glTF)
+units("mm")
+smooth(72)
+
+_eyelet = torus(3.6, 1.25, segs=20, rings=10) | rot(90, 0, 0) | move(-2.0, 0, -2.5)
+_outer_moon = cyl(15.5, 5.2, segs=36) | rot(90, 0, 0) | move(0, 0, -18.5)
+_inner_cut = cyl(12.2, 9.0, segs=36) | rot(90, 0, 0) | move(7.2, 0, -16.0)
+
+_star = sphere(2.8, segs=12, rings=8) | scale(0.62, 0.54, 1.85) | move(3.6, 0, -16.8)
+  | add(sphere(2.8, segs=12, rings=8) | scale(1.85, 0.54, 0.62) | move(3.6, 0, -16.8))
+  | remesh(voxel_size=1.2)
+_star_pin = cyl(1.05, 12.5, segs=10) | move(3.6, 0, -10.5)
+
+crescent_tag = _outer_moon
+  | cut(_inner_cut)
+  | bevel(all, 1.1, segs=2)
+  | add(_eyelet)
+  | add(_star_pin)
+  | add(_star)
+  | mat("moon_silver", color=(0.86, 0.90, 0.96), metallic=0.88, roughness=0.18)

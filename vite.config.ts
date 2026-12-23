@@ -18,9 +18,17 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          "vendor-motion": ["motion"],
-          "vendor-fx": ["gsap", "canvas-confetti", "sonner"],
+        manualChunks(id: string) {
+          if (/node_modules[\\/](three|postprocessing)[\\/]/.test(id)) {
+            return "vendor-3d";
+          }
+          if (/node_modules[\\/]motion[\\/]/.test(id)) {
+            return "vendor-motion";
+          }
+          if (/node_modules[\\/](gsap|canvas-confetti|sonner)[\\/]/.test(id)) {
+            return "vendor-fx";
+          }
+          return undefined;
         },
       },
     },

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { DesktopSettings, PrankLevel } from "../lib/v7Types";
 import { PENDANT_LIST, type PendantId } from "../pet/accessories";
+import type { CompanionLightId, PetRenderMode, QualityTier } from "../pet/types";
 import type {
   BrainConfig,
   BrainMode,
@@ -63,6 +64,43 @@ const ARC_ENDING_META = [
 const BRANCH_LABELS = ["嘴硬", "坦白", "反审"] as const;
 
 type StudioTab = "companion" | "memories" | "brain" | "diag";
+
+const STORAGE_KEY_RENDER_MODE = "lbd_pet_render_mode";
+const STORAGE_KEY_3D_TIER = "lbd_pet_3d_tier";
+const STORAGE_KEY_3D_COMPANION = "lbd_pet_3d_companion";
+
+interface ScultaCliInfo {
+  available: boolean;
+  sculta_path: string | null;
+  mcp_path: string | null;
+  version: string | null;
+}
+
+interface ScultaPropEntry {
+  file_name: string;
+  size_bytes: number;
+  modified_unix_ms: number;
+}
+
+function readLocalPref<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const val = typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+    if (val && (allowed as readonly string[]).includes(val)) return val as T;
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function writeLocalPref(key: string, value: string): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const isTauri = Boolean(
   typeof window !== "undefined" &&
@@ -163,6 +201,20 @@ const StudioApp: React.FC = () => {
   const [weeklyReport, setWeeklyReport] = useState<WeeklyReportData | null>(null);
   const [weeklyLoading, setWeeklyLoading] = useState(false);
 
+  // Sculta 3D 软萌盲盒工坊状态
+  const [renderMode, setRenderMode] = useState<PetRenderMode>(() =>
+    readLocalPref(STORAGE_KEY_RENDER_MODE, ["3d", "2.5d"], "3d")
+  );
+  const [tier3d, setTier3d] = useState<QualityTier>(() =>
+    readLocalPref(STORAGE_KEY_3D_TIER, ["eco", "balanced", "ultra"], "balanced")
+  );
+  const [companion3d, setCompanion3d] = useState<CompanionLightId>(() =>
+    readLocalPref(STORAGE_KEY_3D_COMPANION, ["star", "cloud", "none"], "star")
+  );
+  const [scultaCli, setScultaCli] = useState<ScultaCliInfo | null>(null);
+  const [scultaProps, setScultaProps] = useState<ScultaPropEntry[]>([]);
+  const [scultaRefreshing, setScultaRefreshing] = useState(false);
+
   // Tab 2: 记忆档案馆
   const [soulAxis, setSoulAxis] = useState<SoulAxisState | null>(null);
   const [storyArc, setStoryArc] = useState<StoryArcStatus | null>(null);
@@ -212,8 +264,24 @@ const StudioApp: React.FC = () => {
     }, 3400);
   }, []);
 
+  const refreshScultaStatus = useCallback(async () => {
+    if (!isTauri) return;
+    setScultaRefreshing(true);
+    try {
+      const [cliInfo, propList] = await Promise.all([
+        call<ScultaCliInfo>("detect_sculta_cli").catch(() => null),
+        call<ScultaPropEntry[]>("list_sculta_props").catch(() => []),
+      ]);
+      if (cliInfo) setScultaCli(cliInfo);
+      if (Array.isArray(propList)) setScultaProps(propList);
+    } finally {
+      setScultaRefreshing(false);
+    }
+  }, []);
+
   const refreshCompanion = useCallback(async () => {
     if (!isTauri) return;
+    void refreshScultaStatus();
     try {
       const [st, rm, au, ds, ss, am, rs, pd, fxCfg, ptSt, v15Data, mirSt, ambPal] = await Promise.all([
         call<{
@@ -284,7 +352,7 @@ const StudioApp: React.FC = () => {
     } catch {
       // ignore
     }
-  }, []);
+  }, [refreshScultaStatus]);
 
   const refreshMemories = useCallback(async () => {
     if (!isTauri) return;
@@ -325,7 +393,7 @@ const StudioApp: React.FC = () => {
     } catch {
       // ignore
     }
-  }, []);
+  }, [refreshScultaStatus]);
 
   const refreshDiag = useCallback(async () => {
     if (!isTauri) return;
@@ -336,7 +404,7 @@ const StudioApp: React.FC = () => {
     } catch {
       // ignore
     }
-  }, []);
+  }, [refreshScultaStatus]);
 
   useTauriEvents(
     {
@@ -406,7 +474,25 @@ const StudioApp: React.FC = () => {
   useEffect(() => {
     void refreshCompanion();
     void refreshBrain();
-    if (!isTauri) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY_RENDER_MODE && (e.newValue === "3d" || e.newValue === "2.5d")) {
+        setRenderMode(e.newValue);
+      } else if (
+        e.key === STORAGE_KEY_3D_TIER &&
+        (e.newValue === "eco" || e.newValue === "balanced" || e.newValue === "ultra")
+      ) {
+        setTier3d(e.newValue);
+      } else if (
+        e.key === STORAGE_KEY_3D_COMPANION &&
+        (e.newValue === "star" || e.newValue === "cloud" || e.newValue === "none")
+      ) {
+        setCompanion3d(e.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    if (!isTauri) {
+      return () => window.removeEventListener("storage", onStorage);
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && editingIdRef.current === null) {
         void call("close_studio_window").catch(() => window.close());
@@ -414,6 +500,7 @@ const StudioApp: React.FC = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("storage", onStorage);
       window.removeEventListener("keydown", onKey);
     };
   }, [refreshCompanion, refreshBrain]);
@@ -1275,6 +1362,169 @@ const StudioApp: React.FC = () => {
                       </button>
                     );
                   })}
+                </div>
+              </section>
+
+              <section className="space-y-3 rounded-2xl border border-amber-300/20 bg-gradient-to-br from-amber-400/[0.05] via-white/[0.025] to-rose-500/[0.04] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[13px] font-semibold text-amber-100">
+                      🧸 Sculta 3D 软萌盲盒工坊
+                    </h2>
+                    <p className="text-[10.5px] text-zinc-400">
+                      按需异步加载 Three.js + AgX 透明窗柔焦 Bloom · 变更即时同步至主窗口
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/35 p-0.5 text-[11px]">
+                    {(
+                      [
+                        ["3d", "✨ 3D 软萌盲盒"],
+                        ["2.5d", "2.5D 立绘"],
+                      ] as Array<[PetRenderMode, string]>
+                    ).map(([m, lbl]) => (
+                      <button
+                        key={m}
+                        onClick={() => {
+                          setRenderMode(m);
+                          writeLocalPref(STORAGE_KEY_RENDER_MODE, m);
+                          flash(m === "3d" ? "已切换为 3D 软萌盲盒模式" : "已切换为 2.5D 纸片立绘模式");
+                        }}
+                        className={`cursor-pointer rounded-full px-2.5 py-0.5 transition ${
+                          renderMode === m
+                            ? "bg-amber-400/25 font-semibold text-amber-100"
+                            : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-white/[0.07] bg-black/25 p-3">
+                    <div className="mb-2 text-[11px] font-medium text-zinc-300">
+                      画质与显存预算档位（8 GB 显卡友好）
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                      {(
+                        [
+                          { id: "eco", label: "Eco 省电", sub: "55 MB · 20fps" },
+                          { id: "balanced", label: "Balanced 均衡", sub: "120 MB · 30fps" },
+                          { id: "ultra", label: "Ultra 电影", sub: "210 MB · 60fps" },
+                        ] as Array<{ id: QualityTier; label: string; sub: string }>
+                      ).map((t) => (
+                        <button
+                          key={t.id}
+                          onClick={() => {
+                            setTier3d(t.id);
+                            writeLocalPref(STORAGE_KEY_3D_TIER, t.id);
+                            flash(`3D 画质档位已设为 ${t.label}`);
+                          }}
+                          className={`cursor-pointer rounded-xl border px-2 py-1.5 text-center transition ${
+                            tier3d === t.id
+                              ? "border-amber-300/55 bg-amber-400/18 text-amber-50"
+                              : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:border-rose-400/40 hover:text-zinc-100"
+                          }`}
+                        >
+                          <div className="font-medium leading-tight">{t.label}</div>
+                          <div className="mt-0.5 text-[9.5px] opacity-75">{t.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/[0.07] bg-black/25 p-3">
+                    <div className="mb-2 text-[11px] font-medium text-zinc-300">伴生夜灯</div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                      {(
+                        [
+                          { id: "star", label: "⭐ 胖星星", sub: "暖黄浮游" },
+                          { id: "cloud", label: "☁️ 小云朵", sub: "柔光绕行" },
+                          { id: "none", label: "○ 关闭", sub: "极简净空" },
+                        ] as Array<{ id: CompanionLightId; label: string; sub: string }>
+                      ).map((c) => (
+                        <button
+                          key={c.id}
+                          onClick={() => {
+                            setCompanion3d(c.id);
+                            writeLocalPref(STORAGE_KEY_3D_COMPANION, c.id);
+                            flash(`伴生夜灯已切换为：${c.label}`);
+                          }}
+                          className={`cursor-pointer rounded-xl border px-2 py-1.5 text-center transition ${
+                            companion3d === c.id
+                              ? "border-rose-400/50 bg-rose-500/18 text-rose-50"
+                              : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:border-amber-300/40 hover:text-zinc-100"
+                          }`}
+                        >
+                          <div className="font-medium leading-tight">{c.label}</div>
+                          <div className="mt-0.5 text-[9.5px] opacity-75">{c.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-white/[0.07] bg-black/25 p-3 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-zinc-300">Sculta CLI 与自定义道具</span>
+                      <span
+                        title={scultaCli?.sculta_path ?? "可选安装 sculta / sculta-mcp 到 PATH 或 ~/.local/bin"}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] ${
+                          scultaCli?.available
+                            ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-100"
+                            : "border-white/10 bg-white/[0.04] text-zinc-400"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            scultaCli?.available ? "bg-emerald-400" : "bg-zinc-500"
+                          }`}
+                        />
+                        {!isTauri
+                          ? "仅桌面端检测"
+                          : scultaCli?.available
+                            ? `已检测到 ${scultaCli.version || "sculta"}`
+                            : "未检测到 Sculta CLI（可选）"}
+                      </span>
+                      {scultaCli?.mcp_path && (
+                        <span className="rounded-full border border-sky-400/35 bg-sky-500/12 px-2 py-0.5 text-[10px] text-sky-100">
+                          sculta-mcp 就绪
+                        </span>
+                      )}
+                    </div>
+                    {isTauri && (
+                      <button
+                        onClick={() => void refreshScultaStatus()}
+                        disabled={scultaRefreshing}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:border-amber-300/40 hover:text-amber-100 disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${scultaRefreshing ? "animate-spin" : ""}`} />
+                        重新检测
+                      </button>
+                    )}
+                  </div>
+
+                  {scultaProps.length > 0 ? (
+                    <div className="mt-2.5 space-y-1">
+                      {scultaProps.map((prop) => (
+                        <div
+                          key={prop.file_name}
+                          className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-white/[0.025] px-2.5 py-1.5 text-[10.5px]"
+                        >
+                          <span className="truncate font-mono text-amber-100/90">{prop.file_name}</span>
+                          <span className="ml-2 shrink-0 tabular-nums text-zinc-400">
+                            {(prop.size_bytes / 1024).toFixed(1)} KB
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-[10px] leading-relaxed text-zinc-500">
+                      内置 12 套 Sculta 水密预设已就绪。若需热加载自制道具，可将 <code className="text-zinc-300">.glb</code> 文件（≤ 15 MB）放入应用数据目录的 <code className="text-zinc-300">sculta_props/</code>，或通过 <code className="text-zinc-300">scripts/sculta_bridge.py</code> 编译。
+                    </p>
+                  )}
                 </div>
               </section>
 
